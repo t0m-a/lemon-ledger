@@ -1,0 +1,50 @@
+# Dependencies
+node_modules/
+
+# Build, coverage, cache & Wrangler artifacts
+dist/
+coverage/
+.wrangler/
+.vitest/
+*.tsbuildinfo
+*.tgz
+worker-configuration.d.ts
+
+# Internal docs, test suites & local test configs (excluded from remote repo)
+docs/
+tests/
+tsconfig.test.json
+vitest.config.ts
+
+# Local secrets, tenant configs, eval outputs & private guards
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+!.env.example
+wrangler.jsonc
+wrangler.local.jsonc
+ledger.config.json
+*.local.json
+*.local.jsonc
+*.local.ts
+*.local.mjs
+*.local.md
+eval/*.local.json
+
+# Scratch, temp & helper caches
+tmp/
+scratch/
+__pycache__/
+*.pyc
+
+# OS & editor files
+.DS_Store
+Desktop.ini
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+*.log

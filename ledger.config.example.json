@@ -1,0 +1,31 @@
+{
+  "instanceId": "primary-ledger",
+  "ledgerName": "Lemon Ledger",
+  "defaultNamespace": "global",
+  "namespaces": [
+    "global",
+    "work",
+    "infra",
+    "research",
+    "personal"
+  ],
+  "routingRules": [
+    {
+      "namespace": "infra",
+      "pattern": "\\b(cloudflare|worker|durable object|docker|kubernetes|terraform|systemd|dns|nginx)\\b"
+    },
+    {
+      "namespace": "research",
+      "pattern": "\\b(benchmark|eval|paper|embedding|reranker|llm|rag|experiment)\\b"
+    }
+  ],
+  "protectedEntityPatterns": [
+    "^service:core-",
+    "^node:primary-"
+  ],
+  "consolidation": {
+    "hourUtc": 7,
+    "halfLifeDays": 30,
+    "maxEpisodicBatch": 100
+  }
+}

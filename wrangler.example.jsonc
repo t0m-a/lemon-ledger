@@ -1,0 +1,79 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "lemon-ledger",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // Optional: uncomment to attach a custom domain
+  // "routes": [
+  //   {
+  //     "pattern": "ledger.example.com",
+  //     "custom_domain": true
+  //   }
+  // ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "LEDGER_DO",
+        "class_name": "LemonLedgerDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["LemonLedgerDO"]
+    }
+  ],
+  "vectorize": [
+    {
+      "binding": "VECTOR_INDEX",
+      "index_name": "lemon-ledger-bge-m3"
+    }
+  ],
+  "ai": {
+    "binding": "AI"
+  },
+  // Optional: uncomment to offload heavy batch maintenance jobs to Cloudflare Queues.
+  // When omitted, Lemon Ledger automatically falls back to synchronous execution.
+  // "queues": {
+  //   "producers": [
+  //     {
+  //       "binding": "LEDGER_QUEUE",
+  //       "queue": "lemon-ledger-jobs"
+  //     }
+  //   ],
+  //   "consumers": [
+  //     {
+  //       "queue": "lemon-ledger-jobs",
+  //       "max_batch_size": 5,
+  //       "max_batch_timeout": 10,
+  //       "max_retries": 3,
+  //       "dead_letter_queue": "lemon-ledger-jobs-dlq"
+  //     }
+  //   ]
+  // },
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
+  "vars": {
+    "LEDGER_NAME": "Lemon Ledger",
+    "LEDGER_INSTANCE_ID": "primary-ledger",
+    "DEFAULT_NAMESPACE": "global",
+    "ALLOWED_NAMESPACES": "global,work,infra,research,personal",
+    "EMBEDDING_MODEL": "@cf/baai/bge-m3",
+    "RERANKER_MODEL": "@cf/baai/bge-reranker-base",
+    "LLM_PROVIDER": "workers_ai",
+    "LLM_MODEL": "@cf/openai/gpt-oss-20b",
+    "LLM_FALLBACK_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    "CONSOLIDATION_HOUR_UTC": "7"
+  }
+}

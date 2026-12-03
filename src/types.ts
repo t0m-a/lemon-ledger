@@ -1,0 +1,642 @@
+/**
+ * Shared TypeScript contracts for Lemon Ledger v0.1.
+ * Wave 1 modules (src/core/*, src/mcp/*, src/llm-provider.ts, src/ledger-do.ts)
+ * implement against these frozen interfaces so parallel tracks integrate cleanly.
+ */
+
+export type LlmProviderName = "workers_ai" | "openai_compatible" | "anthropic";
+
+export interface Env {
+  LEDGER_DO: DurableObjectNamespace;
+  VECTOR_INDEX: VectorizeIndex;
+  AI: Ai;
+
+  // Optional Cloudflare Queues binding for async batch jobs (auto-falls back to sync when unset)
+  LEDGER_QUEUE?: Queue<AsyncJobQueueMessage>;
+
+  // Declarative tenant & behavior vars
+  LEDGER_NAME?: string;
+  LEDGER_INSTANCE_ID?: string;
+  DEFAULT_NAMESPACE?: string;
+  ALLOWED_NAMESPACES?: string;
+  NAMESPACE_ROUTING_JSON?: string;
+  PROTECTED_ENTITY_PATTERNS?: string;
+  LEDGER_CONFIG_JSON?: string;
+
+  // Embedding, reranking & pluggable LLM vars
+  EMBEDDING_MODEL?: string;
+  RERANKER_MODEL?: string;
+  LLM_PROVIDER?: LlmProviderName;
+  LLM_MODEL?: string;
+  LLM_FALLBACK_MODEL?: string;
+  LLM_API_BASE?: string;
+  LLM_API_KEY?: string;
+
+  // Authentication & optional content guard
+  MCP_BEARER_TOKEN?: string;
+  CONTENT_DENYLIST_B64?: string;
+
+  // Nocturnal consolidation tuning
+  CONSOLIDATION_HOUR_UTC?: string;
+  DECAY_HALF_LIFE_DAYS?: string;
+}
+
+export type MemoryType = "semantic" | "procedural" | "episodic_summary";
+
+export interface MemoryRecord {
+  id: string;
+  namespace: string;
+  memory_type: MemoryType;
+  title: string;
+  content: string;
+  summary: string | null;
+  source_uri: string | null;
+  token_count: number;
+  importance: number;
+  confidence: number;
+  access_count: number;
+  validated_count: number;
+  invalidated_count: number;
+  last_validated_at: number | null;
+  superseded_by: string | null;
+  metadata_json: string;
+  created_at: number;
+  updated_at: number;
+  last_accessed_at: number;
+}
+
+export type EntityType = "device" | "service" | "domain" | "project" | "concept" | "person";
+
+export interface EntityRecord {
+  entity_id: string;
+  namespace: string;
+  entity_type: EntityType;
+  canonical_name: string;
+  description: string | null;
+  pagerank_score: number;
+  attributes_json: string;
+  updated_at: number;
+}
+
+export interface GraphTripleInput {
+  subjectId: string;
+  subjectName?: string;
+  subjectType?: EntityType;
+  relation: string;
+  objectId: string;
+  objectName?: string;
+  objectType?: EntityType;
+  weight?: number;
+}
+
+export interface GraphTriple {
+  edge_id?: string;
+  subject_id?: string;
+  subject_name: string;
+  relation: string;
+  object_id?: string;
+  object_name: string;
+  graph_salience: number;
+  hop_depth?: number;
+  evidence_memory_id?: string | null;
+}
+
+export interface GraphNeighborhoodRow {
+  edge_id: string;
+  source_entity: string;
+  subject_name: string;
+  subject_type: string;
+  subject_pagerank: number;
+  relation: string;
+  target_entity: string;
+  object_name: string;
+  object_type: string;
+  object_pagerank: number;
+  weight: number;
+  hop_depth: number;
+  graph_salience: number;
+  evidence_memory_id: string | null;
+  namespace: string;
+}
+
+export interface RememberFactParams {
+  id?: string;
+  namespace?: string;
+  memoryType?: MemoryType;
+  title: string;
+  content: string;
+  summary?: string;
+  sourceUri?: string;
+  importance?: number;
+  confidence?: number;
+  metadata?: Record<string, unknown>;
+  triples?: GraphTripleInput[];
+  clientId?: string;
+}
+
+export interface RememberFactResult {
+  id: string;
+  namespace: string;
+  operation: "INSERT" | "UPDATE";
+  tokenCount: number;
+  vectorIndexed: boolean;
+  triplesStored: number;
+  mutationId: number | null;
+}
+
+export interface BulkRememberParams {
+  items: RememberFactParams[];
+  clientId?: string;
+}
+
+export interface BulkRememberResult {
+  total: number;
+  succeeded: number;
+  failed: number;
+  results: Array<
+    | { index: number; ok: true; result: RememberFactResult }
+    | { index: number; ok: false; error: string }
+  >;
+}
+
+export interface ForgetMemoryParams {
+  memoryId: string;
+  mode?: "soft_retire" | "hard_delete";
+  reason?: string;
+  retireLinkedEdges?: boolean;
+  clientId?: string;
+}
+
+export interface ForgetMemoryResult {
+  memoryId: string;
+  mode: "soft_retire" | "hard_delete";
+  deleted: boolean;
+  retiredEdges: number;
+  protectedEdgesSkipped: number;
+  vectorDeleted: boolean;
+  mutationId: number | null;
+}
+
+export interface HybridRecallParams {
+  query: string;
+  namespace?: string;
+  tokenBudget?: number;
+  halfLifeDays?: number;
+  topK?: number;
+  explain?: boolean;
+  maxHops?: number;
+  packingOrder?: "u_shaped" | "descending";
+  minConfidence?: number;
+  readOnly?: boolean;
+}
+
+export interface ScoreExplanation {
+  lexicalRank: number | null;
+  vectorRank: number | null;
+  vectorScore: number | null;
+  rrfScore: number;
+  rerankScore: number | null;
+  recencyDecay: number;
+  importanceBoost: number;
+  confidenceMultiplier: number;
+  finalScore: number;
+}
+
+export interface RankedCandidate {
+  id: string;
+  namespace: string;
+  memoryType: MemoryType;
+  title: string;
+  content: string;
+  summary: string | null;
+  sourceUri: string | null;
+  tokenCount: number;
+  importance: number;
+  confidence: number;
+  updatedAt: number;
+  score: number;
+  explanation?: ScoreExplanation;
+}
+
+export interface HybridRecallResult {
+  query: string;
+  namespace: string;
+  contextXml: string;
+  tokenBudget: number;
+  estimatedTokens: number;
+  memories: RankedCandidate[];
+  graphTriples: GraphTriple[];
+  activeDecisions: ActiveDecisionRow[];
+  telemetry: {
+    lexicalCount: number;
+    vectorCount: number;
+    reranked: boolean;
+    packingOrder: "u_shaped" | "descending";
+    latencyMs: number;
+  };
+}
+
+export interface LogDecisionParams {
+  decisionId?: string;
+  namespace?: string;
+  title: string;
+  decision: string;
+  rationale: string;
+  supersedes?: string;
+  clientId?: string;
+}
+
+export interface ActiveDecisionRow {
+  decision_id: string;
+  namespace: string;
+  title: string;
+  decision: string;
+  rationale: string;
+  status: "active" | "superseded" | "deprecated";
+  superseded_by: string | null;
+  created_at: number;
+}
+
+export interface LogDecisionResult {
+  decisionId: string;
+  namespace: string;
+  status: "active";
+  supersededDecisionId: string | null;
+}
+
+export type EpisodicEventType =
+  | "tool_call"
+  | "observation"
+  | "checkpoint"
+  | "architecture_review"
+  | "bug_resolution"
+  | "error_resolution";
+
+export interface LogEpisodicEventParams {
+  sessionId: string;
+  clientId?: string;
+  eventType: EpisodicEventType;
+  payload: string;
+}
+
+export interface EpisodicLogRow {
+  log_id: number;
+  session_id: string;
+  client_id: string;
+  event_type: EpisodicEventType;
+  payload: string;
+  consolidated: number;
+  created_at: number;
+}
+
+export interface LogEpisodicEventResult {
+  logId: number;
+  sessionId: string;
+  clientId: string;
+  eventType: EpisodicEventType;
+  nextConsolidationAlarmMs: number | null;
+}
+
+export type OutcomeStatus = "success" | "partial" | "failure" | "abandoned";
+
+export interface OutcomeRow {
+  outcome_id: string;
+  session_id: string;
+  namespace: string;
+  task_type: string;
+  query: string;
+  status: OutcomeStatus;
+  result_summary: string;
+  failed_attempts: string | null;
+  cited_memory_ids_json: string;
+  verifier: string | null;
+  evidence_uri: string | null;
+  operator_feedback: number | null;
+  client_id: string;
+  created_at: number;
+}
+
+export interface RecordOutcomeParams {
+  outcomeId?: string;
+  sessionId: string;
+  namespace?: string;
+  taskType: string;
+  query: string;
+  status: OutcomeStatus;
+  resultSummary: string;
+  failedAttempts?: string;
+  citedMemoryIds?: string[];
+  verifier?: string;
+  evidenceUri?: string;
+  operatorFeedback?: -1 | 0 | 1;
+  clientId?: string;
+  logEpisodic?: boolean;
+}
+
+export interface GetOutcomesParams {
+  namespace?: string;
+  status?: OutcomeStatus | "all";
+  hours?: number;
+  limit?: number;
+}
+
+export type ValidationVerdict = "confirmed" | "weakened" | "invalid";
+
+export interface MemoryValidationRow {
+  validation_id: number;
+  memory_id: string;
+  verdict: ValidationVerdict;
+  previous_confidence: number | null;
+  new_confidence: number | null;
+  evidence_uri: string | null;
+  notes: string | null;
+  client_id: string;
+  observed_at: number;
+  created_at: number;
+}
+
+export interface ValidateMemoryParams {
+  memoryId: string;
+  verdict: ValidationVerdict;
+  evidenceUri?: string;
+  notes?: string;
+  observedAt?: number;
+  autoRetireOnInvalid?: boolean;
+  clientId?: string;
+}
+
+export interface ValidateMemoryResult {
+  validationId: number;
+  memoryId: string;
+  verdict: ValidationVerdict;
+  previousConfidence: number;
+  newConfidence: number;
+  autoRetired: boolean;
+}
+
+export type ConflictType = "semantic_contradiction" | "triple_conflict" | "adr_drift";
+export type ConflictSeverity = "low" | "medium" | "high";
+export type ConflictAction = "keep" | "supersede" | "merge" | "dismiss";
+
+export interface MemoryConflictRow {
+  conflict_id: number;
+  run_id: number | null;
+  namespace: string;
+  conflict_type: ConflictType;
+  severity: ConflictSeverity;
+  existing_memory_id: string | null;
+  existing_title: string | null;
+  existing_snippet: string | null;
+  existing_edge_id: string | null;
+  existing_decision_id: string | null;
+  new_memory_id: string | null;
+  new_title: string | null;
+  new_snippet: string | null;
+  new_edge_id: string | null;
+  reason: string;
+  suggested_action: ConflictAction;
+  merged_content_proposal: string | null;
+  status: "pending" | "resolved";
+  resolution_action: ConflictAction | null;
+  resolved_by: string | null;
+  created_at: number;
+  resolved_at: number | null;
+}
+
+export interface GetConflictsParams {
+  status?: "pending" | "resolved" | "all";
+  namespace?: string;
+  limit?: number;
+}
+
+export interface ResolveConflictParams {
+  conflictId: number;
+  action: ConflictAction;
+  mergedContent?: string;
+  clientId?: string;
+}
+
+export interface ResolveConflictResult {
+  conflictId: number;
+  action: ConflictAction;
+  status: "resolved";
+  affectedMemoryIds: string[];
+  mutationIds: number[];
+}
+
+export interface AuditContradictionsParams {
+  memoryId?: string;
+  runId?: number | null;
+  hours?: number;
+  namespace?: string;
+  limit?: number;
+}
+
+export type MutationOperation = "INSERT" | "UPDATE" | "DELETE" | "CONSOLIDATE" | "ROLLBACK";
+
+export interface MutationAuditRow {
+  mutation_id: number;
+  memory_id: string;
+  namespace: string;
+  memory_type: string;
+  operation: MutationOperation;
+  client_id: string;
+  old_title: string | null;
+  old_content: string | null;
+  old_summary: string | null;
+  old_importance: number | null;
+  new_title: string | null;
+  new_content: string | null;
+  new_summary: string | null;
+  new_importance: number | null;
+  source_uri: string | null;
+  rolled_back: number;
+  created_at: number;
+}
+
+export interface OvernightDiffParams {
+  hours?: number;
+  clientId?: string;
+  namespace?: string;
+  memoryId?: string;
+  operation?: "ALL" | MutationOperation;
+  excludeDaemons?: boolean;
+  limit?: number;
+}
+
+export interface OvernightDiffResult {
+  lookbackHours: number;
+  sinceEpoch: number;
+  mutations: MutationAuditRow[];
+  consolidationRuns: ConsolidationRunRow[];
+  recentDecisions: ActiveDecisionRow[];
+  pendingConflictsCount: number;
+}
+
+export interface RollbackMutationParams {
+  mutationId?: number;
+  memoryId?: string;
+  clientId?: string;
+}
+
+export interface RollbackMutationResult {
+  rolledBackMutationId: number;
+  rollbackAuditId: number;
+  memoryId: string;
+  restoredOperation: MutationOperation;
+  vectorSynced: boolean;
+}
+
+export interface ConsolidationRunRow {
+  run_id: number;
+  digest_memory_id: string | null;
+  events_count: number;
+  clients_json: string;
+  log_ids_json: string;
+  digest_title: string | null;
+  digest_content: string | null;
+  trigger_source: string;
+  created_at: number;
+}
+
+export interface ConsolidationResult {
+  runId: number | null;
+  eventsProcessed: number;
+  digestMemoryId: string | null;
+  conflictsDetected: number;
+  decayedMemories: number;
+  nextAlarmMs: number | null;
+}
+
+export interface SearchGraphParams {
+  entities?: string[];
+  relation?: string;
+  namespace?: string;
+  maxHops?: number;
+  limit?: number;
+}
+
+export interface SearchGraphResult {
+  namespace: string;
+  maxHops: number;
+  edgeCount: number;
+  edges: GraphNeighborhoodRow[];
+}
+
+export interface LedgerHealthResult {
+  version: string;
+  instanceId: string;
+  ledgerName: string;
+  llmProvider: LlmProviderName;
+  queueEnabled: boolean;
+  counts: {
+    activeMemories: number;
+    supersededMemories: number;
+    entities: number;
+    activeEdges: number;
+    activeDecisions: number;
+    pendingEpisodicLogs: number;
+    pendingConflicts: number;
+    outcomes: number;
+    validations: number;
+    mutations: number;
+    asyncJobs: number;
+  };
+  namespaces: Array<{ namespace: string; count: number }>;
+  observedClients: string[];
+  lastConsolidation: ConsolidationRunRow | null;
+  nextAlarmMs: number | null;
+}
+
+export type AsyncJobType = "reindex_memories" | "text_replace_cross_layer";
+export type AsyncJobStatus = "queued" | "running" | "completed" | "failed";
+
+export interface AsyncJobRow {
+  job_id: string;
+  job_type: AsyncJobType;
+  status: AsyncJobStatus;
+  payload_json: string | null;
+  result_json: string | null;
+  error: string | null;
+  attempts: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface AsyncJobQueueMessage {
+  jobId: string;
+  jobType: AsyncJobType;
+  payload: ReindexMemoriesParams | ReplaceTextAcrossLayersParams;
+}
+
+export interface ReindexMemoriesParams {
+  memoryIds?: string[];
+  namespace?: string;
+  hours?: number;
+  rebuildFts?: boolean;
+  limit?: number;
+}
+
+export interface TextReplacementRule {
+  pattern: string;
+  flags?: string;
+  replacement: string;
+}
+
+export interface ReplaceTextAcrossLayersParams {
+  rules: TextReplacementRule[];
+  dryRun?: boolean;
+  reindexVectors?: boolean;
+  includeSourceUri?: boolean;
+  maxSamplesPerTable?: number;
+}
+
+export interface LlmMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+export interface LlmChatOptions {
+  messages: LlmMessage[];
+  temperature?: number;
+  maxTokens?: number;
+  jsonMode?: boolean;
+  modelOverride?: string;
+}
+
+export interface LlmChatResult {
+  text: string;
+  provider: LlmProviderName;
+  model: string;
+  usedFallback: boolean;
+}
+
+export interface LlmProvider {
+  readonly name: LlmProviderName;
+  chat(options: LlmChatOptions): Promise<LlmChatResult>;
+}
+
+/**
+ * Core Durable Object RPC contract matching all 12 MCP tools plus maintenance ops.
+ */
+export interface LedgerServiceContract {
+  bulkRemember(params: BulkRememberParams): Promise<BulkRememberResult>;
+  forgetMemory(params: ForgetMemoryParams): Promise<ForgetMemoryResult>;
+  getLedgerHealth(): Promise<LedgerHealthResult>;
+  getOvernightDiff(params?: OvernightDiffParams): Promise<OvernightDiffResult>;
+  hybridRecall(params: HybridRecallParams): Promise<HybridRecallResult>;
+  logDecision(params: LogDecisionParams): Promise<LogDecisionResult>;
+  logEpisodicEvent(params: LogEpisodicEventParams): Promise<LogEpisodicEventResult>;
+  recordOutcome(params: RecordOutcomeParams): Promise<OutcomeRow>;
+  rememberFact(params: RememberFactParams): Promise<RememberFactResult>;
+  resolveConflict(params: ResolveConflictParams): Promise<ResolveConflictResult>;
+  searchGraph(params?: SearchGraphParams): Promise<SearchGraphResult>;
+  validateMemory(params: ValidateMemoryParams): Promise<ValidateMemoryResult>;
+  rollbackMutation(params: RollbackMutationParams): Promise<RollbackMutationResult>;
+  runConsolidation(triggerSource?: string): Promise<ConsolidationResult>;
+  enqueueOrRunJob(
+    jobType: AsyncJobType,
+    payload: ReindexMemoriesParams | ReplaceTextAcrossLayersParams
+  ): Promise<{ jobId: string; mode: "queued" | "sync"; status: AsyncJobStatus }>;
+  processQueuedJob(message: AsyncJobQueueMessage): Promise<AsyncJobRow>;
+}

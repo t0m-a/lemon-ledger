@@ -1,0 +1,45 @@
+{
+  "name": "lemon-ledger",
+  "version": "0.1.0",
+  "description": "Model-agnostic persistent memory and context ledger for AI coding agents on Cloudflare Edge.",
+  "license": "Apache-2.0 OR MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/t0m-a/lemon-ledger.git"
+  },
+  "homepage": "https://lemonledger.dev",
+  "files": [
+    "src/",
+    "scripts/",
+    "wrangler.example.jsonc",
+    "ledger.config.example.json",
+    "README.md",
+    "LICENSE-APACHE",
+    "LICENSE-MIT"
+  ],
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "cf-typegen": "wrangler types -c wrangler.example.jsonc",
+    "typecheck": "tsc --noEmit",
+    "typecheck:tests": "tsc -p tsconfig.test.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:sanitization": "vitest run tests/sanitization.test.ts",
+    "init": "node scripts/init.mjs",
+    "eval": "node eval/run_eval.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.4.0",
+    "agents": "^0.33.0",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261129.1",
+    "@types/node": "^22.19.15",
+    "typescript": "^5.8.2",
+    "vitest": "^5.1.1",
+    "wrangler": "^4.14.0"
+  }
+}
