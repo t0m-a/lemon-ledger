@@ -65,10 +65,52 @@ function nonEmptyString(value: unknown): string | undefined {
 
 const MAX_REGEX_PATTERN_LENGTH = 256;
 
+function readQuantifier(
+  pattern: string,
+  index: number
+): { endIndex: number; isQuantified: boolean; isUnbounded: boolean; isNullable: boolean } {
+  const ch = pattern[index];
+  if (ch === "*") {
+    const lazy = pattern[index + 1] === "?" ? 1 : 0;
+    return { endIndex: index + 1 + lazy, isQuantified: true, isUnbounded: true, isNullable: true };
+  }
+  if (ch === "+") {
+    const lazy = pattern[index + 1] === "?" ? 1 : 0;
+    return { endIndex: index + 1 + lazy, isQuantified: true, isUnbounded: true, isNullable: false };
+  }
+  if (ch === "?") {
+    const lazy = pattern[index + 1] === "?" ? 1 : 0;
+    return { endIndex: index + 1 + lazy, isQuantified: true, isUnbounded: false, isNullable: true };
+  }
+  if (ch === "{") {
+    const match = pattern.slice(index).match(/^\{(\d+)(?:,(\d*))?\}/);
+    if (match) {
+      const min = Number(match[1]);
+      const hasComma = match[0].includes(",");
+      const maxStr = match[2];
+      const isUnbounded = hasComma && maxStr === "";
+      const isNullable = min === 0;
+      const afterBrace = index + match[0].length;
+      const lazy = pattern[afterBrace] === "?" ? 1 : 0;
+      return {
+        endIndex: afterBrace + lazy,
+        isQuantified: true,
+        isUnbounded,
+        isNullable
+      };
+    }
+  }
+  return { endIndex: index, isQuantified: false, isUnbounded: false, isNullable: false };
+}
+
 /**
- * Lightweight static ReDoS guard rejecting obvious catastrophic-backtracking constructs
- * (nested quantifiers such as `(a+)+`, `(a*)*`, `(\w+){2,}` and backreferences `\1`-`\9`)
- * as well as overly long patterns.
+ * Lightweight static ReDoS guard rejecting obvious catastrophic-backtracking constructs:
+ * - Nested quantifiers such as `(a+)+`, `(a*)*`, `(\w+){2,}`
+ * - Quantified alternations such as `(a|a)+`
+ * - Adjacent/consecutive unbounded quantifiers (including across nullable atoms or zero-width assertions)
+ *   such as `\w*\w*\w*$`, `.*.*.*x`, `\d+\d+`, `[a-z]+[a-z]+`
+ * - Multiple unbounded dot-wildcards (`.*` / `.+`) in the same alternation branch
+ * - Backreferences (`\1`-`\9`) and overly long patterns (> 256 chars)
  */
 export function isSafeRegexPattern(pattern: string): boolean {
   const trimmed = pattern.trim();
@@ -79,56 +121,151 @@ export function isSafeRegexPattern(pattern: string): boolean {
   if (/\\[1-9]/.test(trimmed)) {
     return false;
   }
-  // Reject adjacent quantifiers like ++, *+, {1,3}+
+  // Reject directly adjacent quantifiers like ++, *+, {1,3}+
   if (/(?:[*+?]|{\d+,?\d*})\s*(?:[*+?]|{\d+,?\d*})/.test(trimmed)) {
     return false;
   }
-  // Walk parentheses to detect quantified groups that themselves contain quantifiers or alternations
-  const stack: Array<{ hasQuantifier: boolean; hasAlternation: boolean }> = [];
-  let inCharClass = false;
-  for (let i = 0; i < trimmed.length; i++) {
+
+  // Walk tokens & parentheses to catch both nested quantifiers and polynomial overlapping runs
+  const stack: Array<{
+    hasQuantifier: boolean;
+    hasAlternation: boolean;
+    prevUnbounded: boolean;
+    dotWildcardCount: number;
+  }> = [
+    { hasQuantifier: false, hasAlternation: false, prevUnbounded: false, dotWildcardCount: 0 }
+  ];
+
+  let i = 0;
+  while (i < trimmed.length) {
     const ch = trimmed[i];
-    if (ch === "\\") {
+    const currentFrame = stack[stack.length - 1];
+
+    // Group open
+    if (ch === "(") {
+      let nextIdx = i + 1;
+      if (trimmed[nextIdx] === "?") {
+        // Non-capturing/lookaround prefix: (?:, (?=, (?!, (?<=, (?<!
+        if (trimmed[nextIdx + 1] === "<" && (trimmed[nextIdx + 2] === "=" || trimmed[nextIdx + 2] === "!")) {
+          nextIdx += 3;
+        } else if (trimmed[nextIdx + 1] === ":" || trimmed[nextIdx + 1] === "=" || trimmed[nextIdx + 1] === "!") {
+          nextIdx += 2;
+        }
+      }
+      stack.push({
+        hasQuantifier: false,
+        hasAlternation: false,
+        prevUnbounded: false,
+        dotWildcardCount: 0
+      });
+      i = nextIdx;
+      continue;
+    }
+
+    // Alternation resets per-branch consecutive/dot-wildcard tracking
+    if (ch === "|") {
+      currentFrame.hasAlternation = true;
+      currentFrame.prevUnbounded = false;
+      currentFrame.dotWildcardCount = 0;
       i++;
       continue;
     }
-    if (inCharClass) {
-      if (ch === "]") inCharClass = false;
-      continue;
-    }
-    if (ch === "[") {
-      inCharClass = true;
-      continue;
-    }
-    if (ch === "(") {
-      stack.push({ hasQuantifier: false, hasAlternation: false });
-      continue;
-    }
-    if (ch === "|" && stack.length > 0) {
-      stack[stack.length - 1].hasAlternation = true;
-      continue;
-    }
+
+    // Group close
     if (ch === ")") {
-      const group = stack.pop();
-      if (!group) continue;
-      const next = trimmed[i + 1];
-      const isQuantified = next === "+" || next === "*" || next === "{";
-      if (isQuantified && group.hasQuantifier) {
-        return false;
+      if (stack.length <= 1) {
+        i++;
+        continue;
       }
-      if (isQuantified && group.hasAlternation) {
-        // Overlapping quantified alternation like `(a|a)+` or `(foo|fo)+`
-        return false;
+      const group = stack.pop()!;
+      const parent = stack[stack.length - 1];
+      const q = readQuantifier(trimmed, i + 1);
+      if (q.isQuantified && (q.isUnbounded || trimmed[i + 1] === "{")) {
+        if (group.hasQuantifier || group.hasAlternation) {
+          return false;
+        }
       }
-      if (stack.length > 0 && (group.hasQuantifier || isQuantified)) {
-        stack[stack.length - 1].hasQuantifier = true;
+      if (q.isUnbounded) {
+        if (parent.prevUnbounded) {
+          return false;
+        }
+        parent.prevUnbounded = true;
+      } else if (!q.isNullable) {
+        parent.prevUnbounded = false;
       }
+      if (group.hasQuantifier || q.isUnbounded || trimmed[i + 1] === "{") {
+        parent.hasQuantifier = true;
+      }
+      i = q.endIndex > i + 1 ? q.endIndex : i + 1;
       continue;
     }
-    if ((ch === "+" || ch === "*" || ch === "{") && stack.length > 0) {
-      stack[stack.length - 1].hasQuantifier = true;
+
+    // Zero-width anchors do not break overlapping unbounded quantifier adjacency
+    if (ch === "^" || ch === "$") {
+      i++;
+      continue;
     }
+
+    // Determine end of single atom (escaped sequence, character class, dot, or literal)
+    let atomEnd = i + 1;
+    let isZeroWidth = false;
+    let isDot = false;
+
+    if (ch === "\\") {
+      if (i + 1 >= trimmed.length) {
+        i++;
+        continue;
+      }
+      const esc = trimmed[i + 1];
+      if (esc === "b" || esc === "B") {
+        isZeroWidth = true;
+      }
+      atomEnd = i + 2;
+    } else if (ch === "[") {
+      let j = i + 1;
+      while (j < trimmed.length) {
+        if (trimmed[j] === "\\") {
+          j += 2;
+          continue;
+        }
+        if (trimmed[j] === "]") {
+          j++;
+          break;
+        }
+        j++;
+      }
+      atomEnd = j;
+    } else if (ch === ".") {
+      isDot = true;
+    }
+
+    if (isZeroWidth) {
+      i = atomEnd;
+      continue;
+    }
+
+    const q = readQuantifier(trimmed, atomEnd);
+    if (q.isUnbounded || trimmed[atomEnd] === "{") {
+      currentFrame.hasQuantifier = true;
+    }
+    if (q.isUnbounded) {
+      if (currentFrame.prevUnbounded) {
+        return false;
+      }
+      currentFrame.prevUnbounded = true;
+      if (isDot) {
+        currentFrame.dotWildcardCount++;
+        if (currentFrame.dotWildcardCount >= 2) {
+          return false;
+        }
+      }
+    } else if (!q.isNullable) {
+      currentFrame.prevUnbounded = false;
+    }
+
+    i = q.endIndex > atomEnd ? q.endIndex : atomEnd;
   }
+
   return true;
 }
 

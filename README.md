@@ -73,23 +73,27 @@ src/
   11. `search_graph` — 1 to 2-hop Knowledge Graph neighborhood lookup with optional relation and namespace filters
   12. `validate_memory` — Evidence-backed confirmation, monotone weakening, or invalidation (with optional auto-retire)
 * **Security & Operational Hardening:**
-  * **Fail-Closed Authentication:** `POST /mcp` requires a configured `MCP_BEARER_TOKEN` verified via constant-time SHA-256 comparison (returns `503` if unset/blank, `401` on invalid/missing token, `405` on non-`POST`, `413` above `2 MiB`).
+  * **Fail-Closed Authentication & Security Headers:** `POST /mcp` requires a configured `MCP_BEARER_TOKEN` verified via constant-time SHA-256 comparison (returns `503` if unset/blank, `401` on invalid/missing token, `405` on non-`POST`, `413` above `2 MiB`). All HTTP responses include `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'`, and `Referrer-Policy: no-referrer`.
   * **Minimal Public Health Endpoint:** Unauthenticated `GET /health` returns `{ ok, status, version }` with zero DO queries or internal data exposure; Bearer-authenticated `GET /health` returns the full `LedgerHealthResult`.
   * **Active Governance Integrity:** Strict LIFO `rollbackMutation` for `INSERT`, `UPDATE`, `CONSOLIDATE` (automatically re-pending source episodic logs), and reversible `soft_retire` deletions; irreversible `hard_delete` prevents partial row fabrication.
-  * **Resilient Async & Nocturnal Pipelines:** At-least-once idempotent `LEDGER_QUEUE` job claiming with automatic synchronous fallback when unbound, static ReDoS protection on regex patterns, 30s `AbortSignal.timeout` on external LLM HTTP providers, and content-policy quarantine during consolidation to prevent head-of-line stalling.
+  * **Resilient Async & Nocturnal Pipelines:** At-least-once idempotent `LEDGER_QUEUE` job claiming with automatic synchronous fallback when unbound, static ReDoS protection (including overlapping-quantifier detection), cached 64 KB-bounded denylist scanning, `https://` enforcement on `LLM_API_BASE` (with explicit `ALLOW_INSECURE_LLM_BASE=true` opt-out for local HTTP endpoints) + 30s `AbortSignal.timeout`, and content-policy quarantine during consolidation to prevent head-of-line stalling.
 
 ---
 
 ## Configuration & Local Verification
 
 1. Copy [wrangler.example.jsonc](./wrangler.example.jsonc) to `wrangler.jsonc` and optionally [ledger.config.example.json](./ledger.config.example.json) to `ledger.config.json` (both are gitignored).
-2. Create your Vectorize index (`1024` dimensions, `cosine` metric for `@cf/baai/bge-m3`) and configure your Bearer secret:
+2. Create your Vectorize index (`1024` dimensions, `cosine` metric for `@cf/baai/bge-m3`) and provision encrypted Cloudflare secrets (**never** put tokens or API keys in `wrangler.jsonc` `vars`):
    ```bash
    npx wrangler vectorize create lemon-ledger-bge-m3 --dimensions=1024 --metric=cosine
    npx wrangler secret put MCP_BEARER_TOKEN
    ```
 3. Optional server-side LLM override (Cloudflare Workers AI is used out of the box with zero external keys):
-   * Set `LLM_PROVIDER=openai_compatible` or `LLM_PROVIDER=anthropic` alongside `LLM_MODEL`, `LLM_API_BASE`, and `LLM_API_KEY`.
+   * Set `LLM_PROVIDER` (`openai_compatible` or `anthropic`), `LLM_MODEL`, and an `https://` `LLM_API_BASE` in `vars` (set `ALLOW_INSECURE_LLM_BASE=true` only when targeting a local `http://` server).
+   * Store `LLM_API_KEY` as an encrypted secret:
+     ```bash
+     npx wrangler secret put LLM_API_KEY
+     ```
 4. Install dependencies, typecheck, and deploy:
    ```bash
    npm install

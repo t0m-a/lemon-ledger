@@ -64,6 +64,10 @@
       "head_sampling_rate": 0.1
     }
   },
+  // Secrets (NEVER hardcode in `vars` below — provision with Wrangler encrypted secrets):
+  //   npx wrangler secret put MCP_BEARER_TOKEN
+  //   npx wrangler secret put LLM_API_KEY       (required only when LLM_PROVIDER != "workers_ai")
+  //   npx wrangler secret put CONTENT_DENYLIST_B64  (optional base64 content policy)
   "vars": {
     "LEDGER_NAME": "Lemon Ledger",
     "LEDGER_INSTANCE_ID": "primary-ledger",
@@ -75,5 +79,8 @@
     "LLM_MODEL": "@cf/openai/gpt-oss-20b",
     "LLM_FALLBACK_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     "CONSOLIDATION_HOUR_UTC": "7"
+    // Optional for external LLM providers:
+    // "LLM_API_BASE": "https://api.openai.com/v1",
+    // "ALLOW_INSECURE_LLM_BASE": "false"  // Set "true" only for local http:// endpoints
   }
 }

@@ -31,6 +31,7 @@ export interface Env {
   LLM_FALLBACK_MODEL?: string;
   LLM_API_BASE?: string;
   LLM_API_KEY?: string;
+  ALLOW_INSECURE_LLM_BASE?: string;
 
   // Authentication & optional content guard
   MCP_BEARER_TOKEN?: string;

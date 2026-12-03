@@ -61,6 +61,24 @@ function unauthorizedResponse(): Response {
 
 const MAX_MCP_REQUEST_BYTES = 2 * 1024 * 1024;
 
+const SECURITY_HEADERS: ReadonlyArray<readonly [string, string]> = [
+  ["X-Content-Type-Options", "nosniff"],
+  ["Content-Security-Policy", "default-src 'none'"],
+  ["Referrer-Policy", "no-referrer"]
+];
+
+function withSecurityHeaders(response: Response): Response {
+  const headers = new Headers(response.headers);
+  for (const [name, value] of SECURITY_HEADERS) {
+    headers.set(name, value);
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers
+  });
+}
+
 function authMisconfiguredResponse(): Response {
   return Response.json(
     {
@@ -224,23 +242,25 @@ export default {
     const { pathname } = url;
 
     if (pathname === "/health") {
-      return handleHealthRequest(request, env);
+      return withSecurityHeaders(await handleHealthRequest(request, env));
     }
 
     if (pathname === "/mcp") {
-      return handleMcpRequest(request, env);
+      return withSecurityHeaders(await handleMcpRequest(request, env));
     }
 
     // [v0.2] Extension hook: Cognitive Dashboard routes (`src/modules/dashboard/`).
     // [v0.3] Extension hook: OAuth 2.1 / OIDC discovery & token routes (`src/modules/oauth/`).
     // [v0.4] Extension hook: Hybrid Cloud-to-LAN Federation routes (`src/modules/federation/`).
 
-    return Response.json(
-      {
-        ok: false,
-        error: "Not Found"
-      },
-      { status: 404 }
+    return withSecurityHeaders(
+      Response.json(
+        {
+          ok: false,
+          error: "Not Found"
+        },
+        { status: 404 }
+      )
     );
   },
 

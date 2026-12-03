@@ -6,6 +6,18 @@
 import { isSafeRegexPattern } from "./config";
 
 export const GENERIC_CONTENT_POLICY_MESSAGE = "Content blocked by configured denylist policy";
+export const MAX_DENYLIST_SCAN_LENGTH = 65_536;
+const MAX_DENYLIST_CACHE_ENTRIES = 32;
+
+const denylistPatternCache = new Map<string, readonly RegExp[]>();
+
+export function clearDenylistCache(): void {
+  denylistPatternCache.clear();
+}
+
+export function getDenylistCacheSize(): number {
+  return denylistPatternCache.size;
+}
 
 export interface ContentPolicyCheckResult {
   allowed: boolean;
@@ -57,49 +69,71 @@ function safeCompileRegex(pattern: string): RegExp | null {
   }
 }
 
-/**
- * Decodes and compiles regex patterns from `CONTENT_DENYLIST_B64`.
- * Supports a base64-encoded JSON array of pattern strings or newline-separated patterns.
- * Invalid base64 or malformed individual regexes are safely ignored.
- */
-export function parseDenylistPatterns(b64?: string): RegExp[] {
+function compileDenylistPatternsCached(b64?: string): readonly RegExp[] {
+  if (!b64) return [];
+
+  const cached = denylistPatternCache.get(b64);
+  if (cached) {
+    return cached;
+  }
+
   const decoded = decodeBase64Utf8(b64);
   const trimmed = decoded.trim();
-  if (!trimmed) return [];
+  let compiled: RegExp[] = [];
 
-  if (trimmed.startsWith("[")) {
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (Array.isArray(parsed)) {
-        const compiled: RegExp[] = [];
-        for (const item of parsed) {
-          if (typeof item !== "string") continue;
-          const regex = safeCompileRegex(item);
-          if (regex) compiled.push(regex);
+  if (trimmed) {
+    let parsedJsonArray = false;
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          parsedJsonArray = true;
+          for (const item of parsed) {
+            if (typeof item !== "string") continue;
+            const regex = safeCompileRegex(item);
+            if (regex) compiled.push(regex);
+          }
         }
-        return compiled;
+      } catch {
+        // Fall through to newline-separated pattern parsing (e.g. lines starting with character class `[...`)
       }
-    } catch {
-      // Fall through to newline-separated pattern parsing (e.g. lines starting with character class `[...`)
+    }
+
+    if (!parsedJsonArray) {
+      for (const line of decoded.split(/\r?\n/)) {
+        const regex = safeCompileRegex(line);
+        if (regex) compiled.push(regex);
+      }
     }
   }
 
-  const compiled: RegExp[] = [];
-  for (const line of decoded.split(/\r?\n/)) {
-    const regex = safeCompileRegex(line);
-    if (regex) compiled.push(regex);
+  if (denylistPatternCache.size >= MAX_DENYLIST_CACHE_ENTRIES) {
+    const oldestKey = denylistPatternCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      denylistPatternCache.delete(oldestKey);
+    }
   }
+  denylistPatternCache.set(b64, compiled);
   return compiled;
 }
 
 /**
- * Evaluates candidate text fields against compiled `CONTENT_DENYLIST_B64` patterns.
+ * Decodes and compiles regex patterns from `CONTENT_DENYLIST_B64` (cached per raw b64 value).
+ * Supports a base64-encoded JSON array of pattern strings or newline-separated patterns.
+ * Invalid base64 or malformed/unsafe individual regexes are safely ignored.
+ */
+export function parseDenylistPatterns(b64?: string): RegExp[] {
+  return [...compileDenylistPatternsCached(b64)];
+}
+
+/**
+ * Evaluates candidate text fields (capped at 64 KB per field) against compiled `CONTENT_DENYLIST_B64` patterns.
  */
 export function checkContentPolicy(
   texts: Array<string | undefined | null>,
   b64?: string
 ): ContentPolicyCheckResult {
-  const patterns = parseDenylistPatterns(b64);
+  const patterns = compileDenylistPatternsCached(b64);
   if (patterns.length === 0) {
     return { allowed: true, matchedPatterns: [] };
   }
@@ -107,9 +141,11 @@ export function checkContentPolicy(
   const matchedSet = new Set<string>();
   for (const text of texts) {
     if (text == null || text.length === 0) continue;
+    const sample =
+      text.length > MAX_DENYLIST_SCAN_LENGTH ? text.slice(0, MAX_DENYLIST_SCAN_LENGTH) : text;
     for (const regex of patterns) {
       regex.lastIndex = 0;
-      if (regex.test(text)) {
+      if (regex.test(sample)) {
         matchedSet.add(regex.source);
       }
     }

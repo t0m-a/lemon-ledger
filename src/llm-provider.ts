@@ -160,16 +160,49 @@ function extractWorkersAiText(raw: unknown): string {
   return "";
 }
 
-function normalizeOpenAiCompletionsUrl(apiBase: string): string {
-  const normalized = apiBase.trim().replace(/\/+$/, "");
+function isInsecureLlmBaseAllowed(env: Partial<Env>): boolean {
+  const raw = env.ALLOW_INSECURE_LLM_BASE?.trim().toLowerCase();
+  return raw === "true" || raw === "1";
+}
+
+function validateLlmApiBaseUrl(rawUrl: string, allowInsecure: boolean): string {
+  const normalized = rawUrl.trim().replace(/\/+$/, "");
+  let parsed: URL;
+  try {
+    parsed = new URL(normalized);
+  } catch {
+    throw new Error("LLM_API_BASE must be a valid URL");
+  }
+
+  if (parsed.protocol === "https:") {
+    return normalized;
+  }
+  if (parsed.protocol === "http:") {
+    if (allowInsecure) {
+      return normalized;
+    }
+    throw new Error(
+      "LLM_API_BASE must use https:// (set ALLOW_INSECURE_LLM_BASE=true to allow http://)"
+    );
+  }
+  throw new Error(
+    `LLM_API_BASE uses unsupported protocol '${parsed.protocol}' (only https:// is permitted)`
+  );
+}
+
+function normalizeOpenAiCompletionsUrl(apiBase: string, allowInsecure: boolean): string {
+  const normalized = validateLlmApiBaseUrl(apiBase, allowInsecure);
   if (normalized.endsWith("/chat/completions")) {
     return normalized;
   }
   return `${normalized}/chat/completions`;
 }
 
-function normalizeAnthropicMessagesUrl(apiBase?: string): string {
-  const rawBase = (apiBase?.trim() || DEFAULT_ANTHROPIC_API_BASE).replace(/\/+$/, "");
+function normalizeAnthropicMessagesUrl(apiBase: string | undefined, allowInsecure: boolean): string {
+  const rawBase = validateLlmApiBaseUrl(
+    apiBase?.trim() || DEFAULT_ANTHROPIC_API_BASE,
+    allowInsecure
+  );
   if (rawBase.endsWith("/v1/messages")) {
     return rawBase;
   }
@@ -272,7 +305,7 @@ function createOpenAiCompatibleProvider(env: Env, userAgent: string): LlmProvide
 
       const model =
         options.modelOverride?.trim() || env.LLM_MODEL?.trim() || DEFAULT_OPENAI_COMPATIBLE_MODEL;
-      const url = normalizeOpenAiCompletionsUrl(apiBase);
+      const url = normalizeOpenAiCompletionsUrl(apiBase, isInsecureLlmBaseAllowed(env));
 
       const body: Record<string, unknown> = {
         model,
@@ -342,7 +375,7 @@ function createAnthropicProvider(env: Env, userAgent: string): LlmProvider {
 
       const model =
         options.modelOverride?.trim() || env.LLM_MODEL?.trim() || DEFAULT_ANTHROPIC_MODEL;
-      const url = normalizeAnthropicMessagesUrl(env.LLM_API_BASE);
+      const url = normalizeAnthropicMessagesUrl(env.LLM_API_BASE, isInsecureLlmBaseAllowed(env));
 
       const systemParts: string[] = [];
       const conversationMessages: Array<{ role: "user" | "assistant"; content: string }> = [];
