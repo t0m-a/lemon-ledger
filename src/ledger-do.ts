@@ -8,6 +8,8 @@ import { DurableObject } from "cloudflare:workers";
 import { loadLedgerConfig, type CompiledLedgerConfig } from "./config";
 import { logEpisodicEvent, runConsolidation } from "./core/consolidation";
 import {
+  auditContradictions,
+  getConflicts,
   getOvernightDiff,
   logDecision,
   recordOutcome,
@@ -32,6 +34,7 @@ import type {
   AsyncJobRow,
   AsyncJobStatus,
   AsyncJobType,
+  AuditContradictionsParams,
   BulkRememberParams,
   BulkRememberResult,
   ConsolidationResult,
@@ -39,6 +42,7 @@ import type {
   Env,
   ForgetMemoryParams,
   ForgetMemoryResult,
+  GetConflictsParams,
   HybridRecallParams,
   HybridRecallResult,
   LedgerHealthResult,
@@ -48,6 +52,7 @@ import type {
   LogDecisionResult,
   LogEpisodicEventParams,
   LogEpisodicEventResult,
+  MemoryConflictRow,
   OutcomeRow,
   OvernightDiffParams,
   OvernightDiffResult,
@@ -265,6 +270,17 @@ export class LemonLedgerDO extends DurableObject<Env> implements LedgerServiceCo
 
   async resolveConflict(params: ResolveConflictParams): Promise<ResolveConflictResult> {
     return resolveConflict(this.getCoreContext(), params);
+  }
+
+  async getConflicts(params?: GetConflictsParams): Promise<MemoryConflictRow[]> {
+    this.ensureSchema();
+    return getConflicts(this.ctx.storage.sql, params);
+  }
+
+  async auditContradictions(
+    params?: AuditContradictionsParams
+  ): Promise<{ conflictsDetected: number; conflicts: MemoryConflictRow[] }> {
+    return auditContradictions(this.getCoreContext(), params);
   }
 
   async searchGraph(params?: SearchGraphParams): Promise<SearchGraphResult> {

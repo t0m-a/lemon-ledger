@@ -141,6 +141,25 @@ function renderLedgerContextXml(
   return `<ledger_context ${attrs}>\n${sections.join("\n")}\n</ledger_context>`;
 }
 
+function tokenizeForRelevance(text: string): string[] {
+  const matches = text.toLowerCase().match(/[\p{L}\p{N}_-]+/gu) ?? [];
+  return Array.from(new Set(matches.filter((t) => t.length >= 2)));
+}
+
+function scoreDecisionRelevance(decision: ActiveDecisionRow, queryTokens: readonly string[]): number {
+  if (queryTokens.length === 0) return 0;
+  const titleLower = decision.title.toLowerCase();
+  const ruleLower = decision.decision.toLowerCase();
+  const rationaleLower = decision.rationale.toLowerCase();
+  let score = 0;
+  for (const tok of queryTokens) {
+    if (titleLower.includes(tok)) score += 3;
+    if (ruleLower.includes(tok)) score += 2;
+    if (rationaleLower.includes(tok)) score += 1;
+  }
+  return score;
+}
+
 export function compileLedgerContext(
   input: CompileLedgerContextInput
 ): CompileLedgerContextResult {
@@ -185,13 +204,17 @@ export function compileLedgerContext(
   const sortedTriples = [...(input.graphTriples ?? [])].sort(
     (a, b) => b.graph_salience - a.graph_salience
   );
-  const sortedDecisions = [...(input.activeDecisions ?? [])].sort(
-    (a, b) => b.created_at - a.created_at
-  );
+  const queryTokens = tokenizeForRelevance(cleanQuery);
+  const sortedDecisions = [...(input.activeDecisions ?? [])].sort((a, b) => {
+    const scoreDiff =
+      scoreDecisionRelevance(b, queryTokens) - scoreDecisionRelevance(a, queryTokens);
+    if (scoreDiff !== 0) return scoreDiff;
+    return b.created_at - a.created_at;
+  });
 
   const admittedDecisions: ActiveDecisionRow[] = [];
   const deferredDecisions: ActiveDecisionRow[] = [];
-  const adrBudgetCap = sortedMemories.length > 0 ? Math.floor(budget * 0.4) : budget;
+  const adrBudgetCap = sortedMemories.length > 0 ? Math.floor(budget * 0.25) : budget;
 
   for (const decision of sortedDecisions) {
     const nextDecisions = [...admittedDecisions, decision];

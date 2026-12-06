@@ -32,6 +32,7 @@ interface InternalCandidate {
   tokenCount: number;
   importance: number;
   confidence: number;
+  accessCount: number;
   updatedAt: number;
   lexicalRank: number | null;
   vectorRank: number | null;
@@ -40,7 +41,9 @@ interface InternalCandidate {
 
 interface FusedCandidate extends InternalCandidate {
   rrfScore: number;
+  effectiveHalfLifeDays: number;
   recencyDecay: number;
+  accessBoost: number;
   importanceBoost: number;
   confidenceMultiplier: number;
   preRerankScore: number;
@@ -85,6 +88,7 @@ function mapMemoryRowToCandidate(
     tokenCount: Number(row.token_count ?? 0),
     importance: Number(row.importance ?? 0.5),
     confidence: Number(row.confidence ?? 1.0),
+    accessCount: Math.max(0, Number(row.access_count ?? 0)),
     updatedAt: Number(row.updated_at ?? 0),
     lexicalRank,
     vectorRank: null,
@@ -109,7 +113,7 @@ function hydrateMemoriesByIds(
     const rows = sql
       .exec<Record<string, SqlStorageValue>>(
         `SELECT id, namespace, memory_type, title, content, summary, source_uri,
-                token_count, importance, confidence, updated_at
+                token_count, importance, confidence, access_count, updated_at
          FROM memories
          WHERE id IN (${placeholders})
            AND superseded_by IS NULL
@@ -366,15 +370,24 @@ export async function retrieveHybridCandidates(
     const rrfScore =
       (c.lexicalRank !== null ? LEXICAL_WEIGHT / (RRF_K + c.lexicalRank) : 0) +
       (c.vectorRank !== null ? VECTOR_WEIGHT / (RRF_K + c.vectorRank) : 0);
-    const recencyDecay = computeRecencyDecay(c.updatedAt, halfLifeDays, nowMs);
+    const safeAccessCount = Math.max(0, Number.isFinite(c.accessCount) ? c.accessCount : 0);
+    const accessBoost = 1 + 0.08 * Math.log(1 + Math.min(safeAccessCount, 50));
+    const effectiveHalfLifeDays = Math.min(
+      730,
+      Math.max(1, halfLifeDays * (1 + 0.15 * Math.log(1 + safeAccessCount)))
+    );
+    const recencyDecay = computeRecencyDecay(c.updatedAt, effectiveHalfLifeDays, nowMs);
     const importanceBoost = 1 + 0.5 * clamp01(c.importance);
     const confidenceMultiplier = clamp01(c.confidence);
-    const preRerankScore = rrfScore * recencyDecay * importanceBoost * confidenceMultiplier;
+    const preRerankScore =
+      rrfScore * recencyDecay * accessBoost * importanceBoost * confidenceMultiplier;
 
     fused.push({
       ...c,
       rrfScore,
+      effectiveHalfLifeDays,
       recencyDecay,
+      accessBoost,
       importanceBoost,
       confidenceMultiplier,
       preRerankScore
@@ -438,7 +451,7 @@ export async function retrieveHybridCandidates(
         ? 0.8 * rerankScore + 0.2 * Math.min(1, c.rrfScore * 30)
         : c.rrfScore;
     const finalScore =
-      baseRelevance * c.recencyDecay * c.importanceBoost * c.confidenceMultiplier;
+      baseRelevance * c.recencyDecay * c.accessBoost * c.importanceBoost * c.confidenceMultiplier;
 
     const candidate: RankedCandidate = {
       id: c.id,
@@ -451,6 +464,7 @@ export async function retrieveHybridCandidates(
       tokenCount: c.tokenCount,
       importance: c.importance,
       confidence: c.confidence,
+      accessCount: c.accessCount,
       updatedAt: c.updatedAt,
       score: finalScore
     };
@@ -463,6 +477,9 @@ export async function retrieveHybridCandidates(
         rrfScore: c.rrfScore,
         rerankScore,
         recencyDecay: c.recencyDecay,
+        effectiveHalfLifeDays: c.effectiveHalfLifeDays,
+        accessCount: c.accessCount,
+        accessBoost: c.accessBoost,
         importanceBoost: c.importanceBoost,
         confidenceMultiplier: c.confidenceMultiplier,
         finalScore

@@ -464,7 +464,7 @@ export async function runConsolidation(
         clientId: l.client_id,
         eventType: l.event_type,
         createdAt: l.created_at,
-        payload: l.payload.slice(0, 1000)
+        payload: l.payload.slice(0, 4000)
       }));
 
       const llmRes = await llm.chat({
@@ -475,7 +475,7 @@ export async function runConsolidation(
           {
             role: "system",
             content:
-              'Distill the episodic session logs into one durable memory digest. Return ONLY a JSON object with fields: {"title": string, "summary": string, "content": string, "importance": number, "namespace": string, "triples": Array<{subjectId, subjectName?, subjectType?, relation, objectId, objectName?, objectType?, weight?}>}.'
+              'Distill the episodic session logs into one durable memory digest. Preserve provenance markers like [episodic:<logId>] for key findings and exact identifiers/flags. Return ONLY a JSON object with fields: {"title": string, "summary": string, "content": string, "importance": number, "namespace": string, "triples": Array<{subjectId, subjectName?, subjectType?, relation, objectId, objectName?, objectType?, weight?}>}.'
           },
           {
             role: "user",
@@ -603,7 +603,7 @@ export async function runConsolidation(
           ctx.sql.exec(
             `UPDATE memories
              SET namespace = ?, memory_type = 'episodic_summary', title = ?, content = ?, summary = ?,
-                 token_count = ?, importance = ?, confidence = 0.95, superseded_by = NULL,
+                 token_count = ?, importance = ?, confidence = 0.7, superseded_by = NULL,
                  updated_at = ?, last_accessed_at = ?
              WHERE id = ?`,
             digestNamespace,
@@ -622,7 +622,7 @@ export async function runConsolidation(
                id, namespace, memory_type, title, content, summary, source_uri,
                token_count, importance, confidence, metadata_json,
                created_at, updated_at, last_accessed_at
-             ) VALUES (?, ?, 'episodic_summary', ?, ?, ?, NULL, ?, ?, 0.95, '{}', ?, ?, ?)`,
+             ) VALUES (?, ?, 'episodic_summary', ?, ?, ?, NULL, ?, ?, 0.7, '{}', ?, ?, ?)`,
             candidateMemId,
             digestNamespace,
             digest.title,

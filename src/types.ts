@@ -198,6 +198,9 @@ export interface ScoreExplanation {
   rrfScore: number;
   rerankScore: number | null;
   recencyDecay: number;
+  effectiveHalfLifeDays?: number;
+  accessCount?: number;
+  accessBoost?: number;
   importanceBoost: number;
   confidenceMultiplier: number;
   finalScore: number;
@@ -214,6 +217,7 @@ export interface RankedCandidate {
   tokenCount: number;
   importance: number;
   confidence: number;
+  accessCount?: number;
   updatedAt: number;
   score: number;
   explanation?: ScoreExplanation;
@@ -631,6 +635,10 @@ export interface LedgerServiceContract {
   recordOutcome(params: RecordOutcomeParams): Promise<OutcomeRow>;
   rememberFact(params: RememberFactParams): Promise<RememberFactResult>;
   resolveConflict(params: ResolveConflictParams): Promise<ResolveConflictResult>;
+  getConflicts?(params?: GetConflictsParams): Promise<MemoryConflictRow[]>;
+  auditContradictions?(
+    params?: AuditContradictionsParams
+  ): Promise<{ conflictsDetected: number; conflicts: MemoryConflictRow[] }>;
   searchGraph(params?: SearchGraphParams): Promise<SearchGraphResult>;
   validateMemory(params: ValidateMemoryParams): Promise<ValidateMemoryResult>;
   rollbackMutation(params: RollbackMutationParams): Promise<RollbackMutationResult>;

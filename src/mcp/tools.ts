@@ -508,7 +508,10 @@ export function registerLedgerTools(
           .optional()
           .describe("Optional URI linking to test output, commit, or artifact."),
         operatorFeedback: z
-          .union([z.literal(-1), z.literal(0), z.literal(1)])
+          .number()
+          .int()
+          .min(-1)
+          .max(1)
           .optional()
           .describe("Optional ternary feedback score: -1 (negative), 0 (neutral), or 1 (positive)."),
         clientId: z
@@ -554,19 +557,40 @@ export function registerLedgerTools(
     {
       title: "Resolve Memory Conflict",
       description:
-        "Resolve a pending contradiction in the triage queue using keep, supersede, merge, or dismiss.",
+        "List, audit, or resolve contradictions in the triage queue using list, audit, keep, supersede, merge, or dismiss.",
       inputSchema: z.object({
+        action: z
+          .enum(["list", "audit", "keep", "supersede", "merge", "dismiss"])
+          .describe("Triage action: 'list' conflicts, 'audit' recent memories for contradictions, or resolve via keep/supersede/merge/dismiss."),
         conflictId: z
           .number()
           .int()
-          .describe("Numeric identifier of the conflict row in memory_conflicts."),
-        action: z
-          .enum(["keep", "supersede", "merge", "dismiss"])
-          .describe("Resolution action to apply."),
+          .optional()
+          .describe("Numeric identifier of the conflict row in memory_conflicts (required for keep, supersede, merge, dismiss)."),
         mergedContent: z
           .string()
           .optional()
           .describe("Optional merged content override when action is 'merge'."),
+        status: z
+          .enum(["pending", "resolved", "all"])
+          .optional()
+          .describe("Optional conflict status filter when action is 'list' (defaults to 'pending')."),
+        namespace: z
+          .string()
+          .optional()
+          .describe("Optional namespace filter for 'list' or 'audit'."),
+        hours: z
+          .number()
+          .positive()
+          .optional()
+          .describe("Optional lookback window in hours when action is 'audit' (defaults to 24)."),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(100)
+          .optional()
+          .describe("Optional max rows for 'list' or 'audit'."),
         clientId: z
           .string()
           .optional()
@@ -574,12 +598,46 @@ export function registerLedgerTools(
       })
     },
     async (args) =>
-      runTool(() =>
-        service.resolveConflict({
-          ...(args as ResolveConflictParams),
+      runTool(async () => {
+        if (args.action === "list") {
+          if (!service.getConflicts) {
+            throw new Error("Conflict listing is not supported by this ledger service.");
+          }
+          const conflicts = await service.getConflicts({
+            status: args.status,
+            namespace: args.namespace,
+            limit: args.limit
+          });
+          return {
+            action: "list",
+            count: conflicts.length,
+            conflicts
+          };
+        }
+        if (args.action === "audit") {
+          if (!service.auditContradictions) {
+            throw new Error("Contradiction auditing is not supported by this ledger service.");
+          }
+          const auditResult = await service.auditContradictions({
+            namespace: args.namespace,
+            hours: args.hours,
+            limit: args.limit
+          });
+          return {
+            action: "audit",
+            ...auditResult
+          };
+        }
+        if (typeof args.conflictId !== "number" || !Number.isInteger(args.conflictId)) {
+          throw new Error(`conflictId is required for resolve_conflict action '${args.action}'.`);
+        }
+        return service.resolveConflict({
+          conflictId: args.conflictId,
+          action: args.action,
+          mergedContent: args.mergedContent,
           clientId: pickClientId(args.clientId)
-        })
-      )
+        } as ResolveConflictParams);
+      })
   );
 
   // 11. search_graph
