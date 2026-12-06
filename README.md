@@ -29,8 +29,11 @@ Most AI memory tools are passive vector dumps that silently accumulate stale fac
 **Lemon Ledger** treats agent memory as an **auditable, single-tenant state ledger** running inside one **Cloudflare Durable Object** (`LemonLedgerDO`). It gives **Claude Code, Cursor, Windsurf, Gemini CLI, Codex, OpenCode**, and any Streamable HTTP MCP client one shared cognitive backbone with:
 
 * **Zero Vendor Lock-In (Client + Server):** Standard Streamable HTTP MCP on the client side, paired with a pluggable server-side LLM adapter (**Cloudflare Workers AI** out of the box with zero external API keys, or switchable to **OpenAI-compatible** and **Anthropic** endpoints).
-* **Single-Tenant Edge Hybrid Retrieval:** Co-locates Durable Object **SQLite + FTS5 (weighted BM25)**, **Cloudflare Vectorize (`bge-m3` 1024-dim)**, **1 to 2-hop temporal Knowledge Graph**, **Reciprocal Rank Fusion (RRF)**, **Stage-2 cross-encoder reranking (`bge-reranker-base`)**, and a **token-budgeted U-shaped `<ledger_context>` XML compiler**.
-* **Active Memory Governance:** Immutable Architectural Decision Records (ADRs) with superseding chains, semantic contradiction detection & triage (`keep | supersede | merge | dismiss`), task outcome & failed-attempt tracking, evidence-backed confidence validation, before/after mutation diffs with strict LIFO rollback, and automated nocturnal sleep-cycle consolidation (`DurableObject.alarm()`).
+* **CQRS Event-Sourced Memory Hierarchy (`L0` / `L1` / `L2`):**
+  * **L0 — Hot Context Cache & Proactive Normative Layer:** Relevance-ranked immutable Architectural Decision Records (ADRs, `<= 25%` budget), `get_overnight_diff` session hydration, and semantic contradiction invalidation (`memory_conflicts`).
+  * **L1 — Hybrid Semantic & Relational Projection Index:** Co-locates Durable Object **SQLite + FTS5 (weighted BM25)**, **Cloudflare Vectorize (`bge-m3` 1024-dim)**, **1 to 2-hop temporal Knowledge Graph**, **Reciprocal Rank Fusion (RRF)** with synaptic `accessBoost` & spaced-repetition half-life extension, **Stage-2 cross-encoder reranking (`bge-reranker-base`)**, and a **token-budgeted U-shaped `<ledger_context>` XML compiler**.
+  * **L2 — Tier-2 Immutable Event Store (Lossless Source of Truth):** Append-only `episodic_logs` and before/after `memory_mutations` audit ledger with strict LIFO rollback (with **Tier-2 Immutable Event Log & Read-Only SQL/FTS5 Drill-Down**, **L1 -> L2 Provenance Lineage (`source_event_ids`)**, and **Closed-Loop Outcome-Calibrated Consolidation** tracked on the roadmap).
+* **Active Memory Governance:** Immutable ADRs with superseding chains, semantic contradiction detection & triage (`list | audit | keep | supersede | merge | dismiss`), task outcome & failed-attempt tracking, evidence-backed confidence validation, before/after mutation diffs with strict LIFO rollback, and automated nocturnal consolidation (`DurableObject.alarm()`).
 * **5-Minute Minimal Footprint:** Requires only Workers, Durable Objects (SQLite), Vectorize, and Workers AI by default. Cloudflare Queues (`LEDGER_QUEUE`) are strictly opt-in with automatic synchronous fallback when unbound.
 
 ---
@@ -79,7 +82,7 @@ All 12 tools are registered in **strict alphabetical order** for deterministic J
 | 7 | `log_episodic_event` | Session milestone buffer feeding the nocturnal `alarm()` sleep cycle |
 | 8 | `record_outcome` | Structured task outcome & failed-attempt ledger linked to cited memory IDs |
 | 9 | `remember_fact` | Semantic/procedural fact upsert with declarative namespace routing, Vectorize sync, and KG triples |
-| 10 | `resolve_conflict` | Triage semantic contradictions (`keep`, `supersede`, `merge`, `dismiss`) |
+| 10 | `resolve_conflict` | List, audit, or triage semantic contradictions (`list`, `audit`, `keep`, `supersede`, `merge`, `dismiss`) |
 | 11 | `search_graph` | 1 to 2-hop Knowledge Graph neighborhood lookup with relation and namespace filters |
 | 12 | `validate_memory` | Evidence-backed confirmation, monotone weakening, or invalidation (with optional auto-retire) |
 
@@ -195,7 +198,7 @@ src/
 
 - [x] **Phase 0 — Bootstrap:** Brand (`Lemon Ledger`), domain (`lemonledger.dev`), dual `Apache-2.0 / MIT` license, and clean-room repository initialization
 - [x] **Phase 1 — `v0.1.0` Core Cognitive Engine & Live Edge Deployment:** `LemonLedgerDO`, 12-table DO SQLite + FTS5 + Vectorize `bge-m3` + 1–2 hop KG + RRF + Cross-Encoder Reranker + `<ledger_context>`, all 12 MCP tools, contradiction triage, outcomes/validations, mutation diffs & LIFO rollback, nocturnal consolidation, pluggable LLM adapter, opt-in Queues with sync fallback, full security/integrity hardening, and live production deployment on `https://lemonledger.dev`
-- [ ] **Phase 1.1 — `v0.1.x` Launch Tooling:** 1-command bootstrap (`scripts/init.mjs`) and synthetic 10-query Node ESM golden eval benchmark (`eval/run_eval.mjs`)
+- [ ] **Phase 1.1 — `v0.1.x` Launch Tooling & L2 Event-Log Drill-Down:** 1-command bootstrap (`scripts/init.mjs`), synthetic Node ESM golden eval benchmark (`eval/run_eval.mjs` with schema-drift transfer scenarios), **Tier-2 Immutable Event Log & Read-Only SQL/FTS5 Drill-Down** (`episodic_logs_fts`, `query_event_log` / `read_log_window`), **L1 -> L2 Provenance Lineage (`source_event_ids`)**, and **Closed-Loop Outcome-Calibrated Consolidation**
 - [ ] **Phase 2 — `v0.2` Cognitive Dashboard Module:** Modular 4-tab Cognitive Dashboard (`src/modules/dashboard/`) with dynamic client discovery and interactive triage, validation, and rollback views
 - [ ] **Phase 3 — `v0.3` OAuth 2.1 / OIDC Connector Module:** Opt-in OAuth 2.1 + PKCE, CORS/Origin allowlist, and generic OIDC authentication module (`src/modules/oauth/`) with multi-client redirect presets
 - [ ] **Phase 4 — `v0.4` Hybrid Cloud-to-LAN Federation Module:** Opt-in Tier-2 archive federation (`src/modules/federation/`) and generic local Markdown / vector sync template
