@@ -1,4 +1,4 @@
-import { inferNamespace, normalizeNamespace, resolveClientId } from "../config";
+import { inferNamespace, isProtectedEntity, normalizeNamespace, resolveClientId } from "../config";
 import { assertContentAllowed } from "../denylist";
 import { createLlmProvider } from "../llm-provider";
 import type {
@@ -30,6 +30,7 @@ import type {
   ConsolidationRunRow
 } from "../types";
 import { retireMemoryLinkedEdges } from "./graph";
+import { parseSourceEventIdsJson, serializeSourceEventIds } from "./event-log";
 import { buildSafeFts5Query } from "./retrieval";
 import {
   deleteMemoryEmbeddings,
@@ -46,6 +47,11 @@ export interface MutationSnapshotInput {
   content?: string | null;
   summary?: string | null;
   importance?: number | null;
+  sourceEventIdsJson?: string | null;
+  namespace?: string | null;
+  memoryType?: string | null;
+  metadataJson?: string | null;
+  sourceUri?: string | null;
 }
 
 export interface LogMutationEntry {
@@ -64,7 +70,8 @@ export interface LogMutationEntry {
 const VALID_CONFLICT_TYPES = new Set<ConflictType>([
   "semantic_contradiction",
   "triple_conflict",
-  "adr_drift"
+  "adr_drift",
+  "outcome_failure_audit"
 ]);
 const VALID_CONFLICT_SEVERITIES = new Set<ConflictSeverity>(["low", "medium", "high"]);
 const VALID_CONFLICT_ACTIONS = new Set<ConflictAction>([
@@ -133,6 +140,7 @@ function mapDecisionRow(row: Record<string, SqlStorageValue>): ActiveDecisionRow
     rationale: String(row.rationale ?? ""),
     status: String(row.status ?? "active") as ActiveDecisionRow["status"],
     superseded_by: asNullableString(row.superseded_by),
+    source_event_ids_json: String(row.source_event_ids_json ?? "[]"),
     created_at: Number(row.created_at ?? 0)
   };
 }
@@ -195,10 +203,16 @@ function mapMutationRow(row: Record<string, SqlStorageValue>): MutationAuditRow 
     old_content: asNullableString(row.old_content),
     old_summary: asNullableString(row.old_summary),
     old_importance: asNullableNumber(row.old_importance),
+    old_source_event_ids_json: asNullableString(row.old_source_event_ids_json),
+    old_namespace: asNullableString(row.old_namespace),
+    old_memory_type: asNullableString(row.old_memory_type),
+    old_metadata_json: asNullableString(row.old_metadata_json),
+    old_source_uri: asNullableString(row.old_source_uri),
     new_title: asNullableString(row.new_title),
     new_content: asNullableString(row.new_content),
     new_summary: asNullableString(row.new_summary),
     new_importance: asNullableNumber(row.new_importance),
+    new_source_event_ids_json: asNullableString(row.new_source_event_ids_json),
     source_uri: asNullableString(row.source_uri),
     rolled_back: Number(row.rolled_back ?? 0),
     created_at: Number(row.created_at ?? 0)
@@ -243,10 +257,11 @@ export function logMutation(sql: SqlStorage, entry: LogMutationEntry): number {
     .exec<Record<string, SqlStorageValue>>(
       `INSERT INTO memory_mutations (
          memory_id, namespace, memory_type, operation, client_id,
-         old_title, old_content, old_summary, old_importance,
-         new_title, new_content, new_summary, new_importance,
+         old_title, old_content, old_summary, old_importance, old_source_event_ids_json,
+         old_namespace, old_memory_type, old_metadata_json, old_source_uri,
+         new_title, new_content, new_summary, new_importance, new_source_event_ids_json,
          source_uri, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        RETURNING mutation_id`,
       memoryId,
       namespace,
@@ -257,10 +272,16 @@ export function logMutation(sql: SqlStorage, entry: LogMutationEntry): number {
       before?.content ?? null,
       before?.summary ?? null,
       before?.importance ?? null,
+      before?.sourceEventIdsJson ?? null,
+      before?.namespace ?? null,
+      before?.memoryType ?? null,
+      before?.metadataJson ?? null,
+      before?.sourceUri ?? null,
       after?.title ?? null,
       after?.content ?? null,
       after?.summary ?? null,
       after?.importance ?? null,
+      after?.sourceEventIdsJson ?? null,
       entry.sourceUri ?? null,
       createdAt
     )
@@ -324,15 +345,18 @@ export async function logDecision(
       }
     }
 
+    const sourceEventIdsJson = serializeSourceEventIds(params.sourceEventIds);
+
     ctx.sql.exec(
       `INSERT INTO decisions (
-         decision_id, namespace, title, decision, rationale, status, superseded_by, created_at
-       ) VALUES (?, ?, ?, ?, ?, 'active', NULL, ?)`,
+         decision_id, namespace, title, decision, rationale, status, superseded_by, source_event_ids_json, created_at
+       ) VALUES (?, ?, ?, ?, ?, 'active', NULL, ?, ?)`,
       decisionId,
       namespace,
       title,
       decision,
       rationale,
+      sourceEventIdsJson,
       now
     );
 
@@ -363,7 +387,7 @@ export function getActiveDecisions(
 
   const rows = sql
     .exec<Record<string, SqlStorageValue>>(
-      `SELECT decision_id, namespace, title, decision, rationale, status, superseded_by, created_at
+      `SELECT decision_id, namespace, title, decision, rationale, status, superseded_by, source_event_ids_json, created_at
        FROM decisions
        WHERE status = 'active'
          AND (? = 'global' OR namespace = ? OR namespace = 'global')
@@ -526,6 +550,7 @@ function mapRawMemoryRow(row: Record<string, SqlStorageValue>): MemoryRecord {
     last_validated_at: asNullableNumber(row.last_validated_at),
     superseded_by: asNullableString(row.superseded_by),
     metadata_json: String(row.metadata_json ?? "{}"),
+    source_event_ids_json: String(row.source_event_ids_json ?? "[]"),
     created_at: Number(row.created_at ?? 0),
     updated_at: Number(row.updated_at ?? 0),
     last_accessed_at: Number(row.last_accessed_at ?? 0)
@@ -621,7 +646,7 @@ export async function auditContradictions(
         `SELECT id, namespace, memory_type, title, content, summary, source_uri,
                 token_count, importance, confidence, access_count, validated_count,
                 invalidated_count, last_validated_at, superseded_by, metadata_json,
-                created_at, updated_at, last_accessed_at
+                source_event_ids_json, created_at, updated_at, last_accessed_at
          FROM memories
          WHERE superseded_by IS NULL
            AND updated_at >= ?
@@ -671,7 +696,7 @@ export async function auditContradictions(
         `SELECT rowid AS _rowid, id, namespace, memory_type, title, content, summary, source_uri,
                 token_count, importance, confidence, access_count, validated_count,
                 invalidated_count, last_validated_at, superseded_by, metadata_json,
-                created_at, updated_at, last_accessed_at
+                source_event_ids_json, created_at, updated_at, last_accessed_at
          FROM memories
          WHERE superseded_by IS NULL
            AND id != ?
@@ -734,7 +759,7 @@ export async function auditContradictions(
             `SELECT m.rowid AS _rowid, m.id, m.namespace, m.memory_type, m.title, m.content, m.summary, m.source_uri,
                     m.token_count, m.importance, m.confidence, m.access_count, m.validated_count,
                     m.invalidated_count, m.last_validated_at, m.superseded_by, m.metadata_json,
-                    m.created_at, m.updated_at, m.last_accessed_at
+                    m.source_event_ids_json, m.created_at, m.updated_at, m.last_accessed_at
              FROM memories_fts f
              JOIN memories m ON m.rowid = f.rowid
              WHERE memories_fts MATCH ?
@@ -1097,7 +1122,8 @@ export async function resolveConflict(
             title: newMem.title,
             content: newMem.content,
             summary: newMem.summary,
-            importance: newMem.importance
+            importance: newMem.importance,
+            sourceEventIdsJson: newMem.source_event_ids_json ?? "[]"
           },
           afterData: null,
           sourceUri: newMem.source_uri,
@@ -1135,7 +1161,8 @@ export async function resolveConflict(
             title: existingMem.title,
             content: existingMem.content,
             summary: existingMem.summary,
-            importance: existingMem.importance
+            importance: existingMem.importance,
+            sourceEventIdsJson: existingMem.source_event_ids_json ?? "[]"
           },
           afterData: null,
           sourceUri: existingMem.source_uri,
@@ -1176,10 +1203,15 @@ export async function resolveConflict(
         const newTokens = estimateTokens(
           [targetMem.title, mergedText, targetMem.summary ?? ""].filter(Boolean).join("\n")
         );
+        const mergedSourceEventIdsJson = serializeSourceEventIds([
+          ...parseSourceEventIdsJson(targetMem.source_event_ids_json),
+          ...parseSourceEventIdsJson(otherMem?.source_event_ids_json)
+        ]);
         ctx.sql.exec(
-          "UPDATE memories SET content = ?, token_count = ?, superseded_by = NULL, updated_at = ? WHERE id = ?",
+          "UPDATE memories SET content = ?, token_count = ?, source_event_ids_json = ?, superseded_by = NULL, updated_at = ? WHERE id = ?",
           mergedText,
           newTokens,
+          mergedSourceEventIdsJson,
           now,
           targetMem.id
         );
@@ -1193,13 +1225,15 @@ export async function resolveConflict(
             title: targetMem.title,
             content: targetMem.content,
             summary: targetMem.summary,
-            importance: targetMem.importance
+            importance: targetMem.importance,
+            sourceEventIdsJson: targetMem.source_event_ids_json ?? "[]"
           },
           afterData: {
             title: targetMem.title,
             content: mergedText,
             summary: targetMem.summary,
-            importance: targetMem.importance
+            importance: targetMem.importance,
+            sourceEventIdsJson: mergedSourceEventIdsJson
           },
           sourceUri: targetMem.source_uri,
           createdAt: now
@@ -1232,7 +1266,8 @@ export async function resolveConflict(
               title: otherMem.title,
               content: otherMem.content,
               summary: otherMem.summary,
-              importance: otherMem.importance
+              importance: otherMem.importance,
+              sourceEventIdsJson: otherMem.source_event_ids_json ?? "[]"
             },
             afterData: null,
             sourceUri: otherMem.source_uri,
@@ -1250,8 +1285,8 @@ export async function resolveConflict(
         ctx.sql.exec(
           `INSERT INTO memories (
              id, namespace, memory_type, title, content, summary, source_uri,
-             token_count, importance, confidence, metadata_json, created_at, updated_at, last_accessed_at
-           ) VALUES (?, ?, 'semantic', ?, ?, NULL, NULL, ?, 0.6, 1.0, '{}', ?, ?, ?)`,
+             token_count, importance, confidence, metadata_json, source_event_ids_json, created_at, updated_at, last_accessed_at
+           ) VALUES (?, ?, 'semantic', ?, ?, NULL, NULL, ?, 0.6, 1.0, '{}', '[]', ?, ?, ?)`,
           mergedId,
           ns,
           mergedTitle,
@@ -1326,6 +1361,165 @@ export async function resolveConflict(
     affectedMemoryIds: txResult.affectedMemoryIds,
     mutationIds: txResult.mutationIds
   };
+}
+
+interface StageFailureOutcomeAuditInput {
+  outcomeId: string;
+  namespace: string;
+  citedIds: string[];
+  query: string;
+  resultSummary: string;
+  failedAttempts: string | null;
+  runId: number | null;
+  now: number;
+}
+
+/**
+ * Closed-loop helper: stages high-severity `outcome_failure_audit` rows in `memory_conflicts`
+ * for cited active memories when a task outcome fails or receives negative operator feedback,
+ * skipping protected entities and avoiding duplicate pending audits for the same memory.
+ */
+function stageFailureOutcomeAuditsInTx(
+  ctx: CoreContext,
+  input: StageFailureOutcomeAuditInput
+): number {
+  if (input.citedIds.length === 0) return 0;
+
+  const rows = ctx.sql
+    .exec<Record<string, SqlStorageValue>>(
+      `SELECT id, namespace, title, content
+       FROM memories
+       WHERE id IN (SELECT value FROM json_each(?))
+         AND superseded_by IS NULL`,
+      JSON.stringify(input.citedIds)
+    )
+    .toArray();
+
+  let staged = 0;
+  for (const row of rows) {
+    const memId = String(row.id);
+    const memNamespace = String(row.namespace ?? input.namespace);
+    const memTitle = String(row.title ?? "");
+    const memContent = String(row.content ?? "");
+
+    if (isProtectedEntity(memId, ctx.config) || isProtectedEntity(memTitle, ctx.config)) {
+      continue;
+    }
+
+    const outcomeTitle = `Failure Outcome ${input.outcomeId}`;
+    const existingRows = ctx.sql
+      .exec<Record<string, SqlStorageValue>>(
+        `SELECT COUNT(*) AS c
+         FROM memory_conflicts
+         WHERE existing_memory_id = ?
+           AND conflict_type = 'outcome_failure_audit'
+           AND (
+             status = 'pending'
+             OR (status = 'resolved' AND new_title = ?)
+           )`,
+        memId,
+        outcomeTitle
+      )
+      .toArray();
+    if (Number(existingRows[0]?.c ?? 0) > 0) {
+      continue;
+    }
+
+    const reasonParts = [
+      `Closed-loop failure outcome (${input.outcomeId}) cited this memory during a failed task: "${input.query.slice(0, 180)}".`,
+      `Result: ${input.resultSummary.slice(0, 260)}`
+    ];
+    if (input.failedAttempts) {
+      reasonParts.push(`Failed attempts: ${input.failedAttempts.slice(0, 220)}`);
+    }
+    reasonParts.push(
+      "Re-verify against raw L2 episodic_logs via query_event_log and supersede or keep."
+    );
+
+    ctx.sql.exec(
+      `INSERT INTO memory_conflicts (
+         run_id, namespace, conflict_type, severity,
+         existing_memory_id, existing_title, existing_snippet,
+         new_memory_id, new_title, new_snippet,
+         reason, suggested_action, status, created_at
+       ) VALUES (?, ?, 'outcome_failure_audit', 'high', ?, ?, ?, NULL, ?, ?, ?, 'supersede', 'pending', ?)`,
+      input.runId,
+      memNamespace || input.namespace,
+      memId,
+      memTitle,
+      snippetOf(memContent, 320),
+      `Failure Outcome ${input.outcomeId}`,
+      snippetOf(input.resultSummary, 320),
+      reasonParts.join(" "),
+      input.now
+    );
+    staged++;
+  }
+
+  return staged;
+}
+
+/**
+ * Scans recent failure / negative-feedback outcomes during nocturnal consolidation and stages
+ * any unflagged cited active memories as high-severity `outcome_failure_audit` conflicts for
+ * L2 re-verification.
+ */
+export function auditFailureOutcomes(
+  ctx: CoreContext,
+  options: { runId?: number | null; hours?: number; limit?: number } = {}
+): number {
+  const now = nowEpochSeconds();
+  const hours =
+    typeof options.hours === "number" && Number.isFinite(options.hours) && options.hours > 0
+      ? options.hours
+      : 24;
+  const limit = clampInt(options.limit, 1, 200, 50);
+  const sinceEpoch = Math.floor(now - hours * 3600);
+
+  const failureRows = ctx.sql
+    .exec<Record<string, SqlStorageValue>>(
+      `SELECT outcome_id, namespace, query, result_summary, failed_attempts, cited_memory_ids_json
+       FROM outcomes
+       WHERE (status = 'failure' OR operator_feedback = -1)
+         AND created_at >= ?
+       ORDER BY created_at DESC, outcome_id ASC
+       LIMIT ?`,
+      sinceEpoch,
+      limit
+    )
+    .toArray();
+
+  if (failureRows.length === 0) return 0;
+
+  return runSyncTransaction(ctx, () => {
+    let totalStaged = 0;
+    for (const row of failureRows) {
+      let citedIds: string[] = [];
+      try {
+        const parsed = JSON.parse(String(row.cited_memory_ids_json ?? "[]"));
+        if (Array.isArray(parsed)) {
+          citedIds = Array.from(
+            new Set(parsed.map((item) => String(item).trim()).filter(Boolean))
+          );
+        }
+      } catch {
+        citedIds = [];
+      }
+      if (citedIds.length === 0) continue;
+
+      totalStaged += stageFailureOutcomeAuditsInTx(ctx, {
+        outcomeId: String(row.outcome_id),
+        namespace: String(row.namespace ?? "global"),
+        citedIds,
+        query: String(row.query ?? ""),
+        resultSummary: String(row.result_summary ?? ""),
+        failedAttempts: asNullableString(row.failed_attempts),
+        runId: options.runId ?? null,
+        now
+      });
+    }
+    return totalStaged;
+  });
 }
 
 export async function recordOutcome(
@@ -1413,6 +1607,66 @@ export async function recordOutcome(
         now
       )
       .toArray();
+
+    // Apply conservative bounded confidence calibration ONLY when backed by an explicit verifier or operatorFeedback
+    const hasExternalVerification = Boolean(verifier) || operatorFeedback !== null;
+    if (citedMemoryIds.length > 0 && hasExternalVerification) {
+      const isPositive =
+        params.status === "success" &&
+        (operatorFeedback === 1 || (operatorFeedback === null && Boolean(verifier)));
+      const isNegative = params.status === "failure" && operatorFeedback === -1;
+
+      if (isPositive || isNegative) {
+        const matchedRows = ctx.sql
+          .exec<Record<string, SqlStorageValue>>(
+            `SELECT id FROM memories
+             WHERE id IN (SELECT value FROM json_each(?))
+               AND superseded_by IS NULL`,
+            citedJson
+          )
+          .toArray();
+
+        for (const matched of matchedRows) {
+          const memId = String(matched.id);
+          if (isPositive) {
+            ctx.sql.exec(
+              `UPDATE memories
+               SET validated_count = validated_count + 1,
+                   last_validated_at = ?,
+                   confidence = MIN(1.0, ROUND(confidence + 0.05, 4))
+               WHERE id = ?`,
+              now,
+              memId
+            );
+          } else {
+            ctx.sql.exec(
+              `UPDATE memories
+               SET invalidated_count = invalidated_count + 1,
+                   last_validated_at = ?,
+                   confidence = MAX(0.2, ROUND(confidence - 0.10, 4))
+               WHERE id = ?`,
+              now,
+              memId
+            );
+          }
+        }
+      }
+    }
+
+    // Closed-loop failure-outcome governance: stage high-severity L2 re-verification conflicts
+    // for cited active memories whenever a task fails or receives negative operator feedback.
+    if (citedMemoryIds.length > 0 && (params.status === "failure" || operatorFeedback === -1)) {
+      stageFailureOutcomeAuditsInTx(ctx, {
+        outcomeId,
+        namespace,
+        citedIds: citedMemoryIds,
+        query,
+        resultSummary,
+        failedAttempts,
+        runId: null,
+        now
+      });
+    }
 
     if (params.logEpisodic === true) {
       const episodicPayload = JSON.stringify({
@@ -1677,8 +1931,9 @@ export async function getOvernightDiff(
   const mutationRows = ctx.sql
     .exec<Record<string, SqlStorageValue>>(
       `SELECT mutation_id, memory_id, namespace, memory_type, operation, client_id,
-              old_title, old_content, old_summary, old_importance,
-              new_title, new_content, new_summary, new_importance,
+              old_title, old_content, old_summary, old_importance, old_source_event_ids_json,
+              old_namespace, old_memory_type, old_metadata_json, old_source_uri,
+              new_title, new_content, new_summary, new_importance, new_source_event_ids_json,
               source_uri, rolled_back, created_at
        FROM memory_mutations
        WHERE ${clauses.join(" AND ")}
@@ -1761,8 +2016,9 @@ export async function rollbackMutation(
       const rows = ctx.sql
         .exec<Record<string, SqlStorageValue>>(
           `SELECT mutation_id, memory_id, namespace, memory_type, operation, client_id,
-                  old_title, old_content, old_summary, old_importance,
-                  new_title, new_content, new_summary, new_importance,
+                  old_title, old_content, old_summary, old_importance, old_source_event_ids_json,
+                  old_namespace, old_memory_type, old_metadata_json, old_source_uri,
+                  new_title, new_content, new_summary, new_importance, new_source_event_ids_json,
                   source_uri, rolled_back, created_at
            FROM memory_mutations
            WHERE mutation_id = ?
@@ -1775,8 +2031,9 @@ export async function rollbackMutation(
       const rows = ctx.sql
         .exec<Record<string, SqlStorageValue>>(
           `SELECT mutation_id, memory_id, namespace, memory_type, operation, client_id,
-                  old_title, old_content, old_summary, old_importance,
-                  new_title, new_content, new_summary, new_importance,
+                  old_title, old_content, old_summary, old_importance, old_source_event_ids_json,
+                  old_namespace, old_memory_type, old_metadata_json, old_source_uri,
+                  new_title, new_content, new_summary, new_importance, new_source_event_ids_json,
                   source_uri, rolled_back, created_at
            FROM memory_mutations
            WHERE memory_id = ?
@@ -1918,6 +2175,18 @@ export async function rollbackMutation(
         );
       }
 
+      const hasExtendedSnapshot =
+        mutation.old_namespace !== null && mutation.old_namespace !== undefined;
+      const restoredNamespace = mutation.old_namespace ?? existing?.namespace ?? mutation.namespace;
+      const restoredMemoryType =
+        mutation.old_memory_type ?? existing?.memory_type ?? mutation.memory_type;
+      const restoredMetadataJson =
+        mutation.old_metadata_json !== null && mutation.old_metadata_json !== undefined
+          ? mutation.old_metadata_json
+          : (existing?.metadata_json ?? "{}");
+      const restoredSourceUri = hasExtendedSnapshot
+        ? (mutation.old_source_uri ?? null)
+        : (existing ? existing.source_uri : mutation.source_uri);
       const restoredTitle = mutation.old_title ?? existing?.title ?? "(untitled)";
       const restoredContent = mutation.old_content ?? existing?.content ?? "";
       const restoredSummary = mutation.old_summary;
@@ -1925,6 +2194,11 @@ export async function rollbackMutation(
         mutation.old_importance !== null
           ? mutation.old_importance
           : (existing?.importance ?? 0.5);
+      const restoredSourceEventIdsJson =
+        mutation.old_source_event_ids_json !== null &&
+        mutation.old_source_event_ids_json !== undefined
+          ? mutation.old_source_event_ids_json
+          : (existing?.source_event_ids_json ?? "[]");
       const tokenCount = estimateTokens(
         [restoredTitle, restoredContent, restoredSummary ?? ""].filter(Boolean).join("\n")
       );
@@ -1934,18 +2208,29 @@ export async function rollbackMutation(
           title: existing.title,
           content: existing.content,
           summary: existing.summary,
-          importance: existing.importance
+          importance: existing.importance,
+          sourceEventIdsJson: existing.source_event_ids_json ?? "[]",
+          namespace: existing.namespace,
+          memoryType: existing.memory_type,
+          metadataJson: existing.metadata_json,
+          sourceUri: existing.source_uri
         };
         ctx.sql.exec(
           `UPDATE memories
-           SET title = ?, content = ?, summary = ?, importance = ?, token_count = ?,
-               superseded_by = NULL, updated_at = ?
+           SET namespace = ?, memory_type = ?, title = ?, content = ?, summary = ?,
+               source_uri = ?, metadata_json = ?, importance = ?, token_count = ?,
+               source_event_ids_json = ?, superseded_by = NULL, updated_at = ?
            WHERE id = ?`,
+          restoredNamespace,
+          restoredMemoryType,
           restoredTitle,
           restoredContent,
           restoredSummary,
+          restoredSourceUri,
+          restoredMetadataJson,
           restoredImportance,
           tokenCount,
+          restoredSourceEventIdsJson,
           now,
           mutation.memory_id
         );
@@ -1953,18 +2238,20 @@ export async function rollbackMutation(
         ctx.sql.exec(
           `INSERT INTO memories (
              id, namespace, memory_type, title, content, summary, source_uri,
-             token_count, importance, confidence, metadata_json,
+             token_count, importance, confidence, metadata_json, source_event_ids_json,
              created_at, updated_at, last_accessed_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1.0, '{}', ?, ?, ?)`,
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1.0, ?, ?, ?, ?, ?)`,
           mutation.memory_id,
-          mutation.namespace,
-          mutation.memory_type,
+          restoredNamespace,
+          restoredMemoryType,
           restoredTitle,
           restoredContent,
           restoredSummary,
-          mutation.source_uri,
+          restoredSourceUri,
           tokenCount,
           restoredImportance,
+          restoredMetadataJson,
+          restoredSourceEventIdsJson,
           mutation.created_at,
           now,
           now
@@ -1975,14 +2262,19 @@ export async function rollbackMutation(
         title: restoredTitle,
         content: restoredContent,
         summary: restoredSummary,
-        importance: restoredImportance
+        importance: restoredImportance,
+        sourceEventIdsJson: restoredSourceEventIdsJson,
+        namespace: restoredNamespace,
+        memoryType: restoredMemoryType,
+        metadataJson: restoredMetadataJson,
+        sourceUri: restoredSourceUri
       };
       vectorAction = "upsert";
       vectorPayload = {
         id: mutation.memory_id,
         text: [restoredTitle, restoredSummary ?? "", restoredContent].filter(Boolean).join("\n"),
-        namespace: mutation.namespace,
-        category: mutation.memory_type,
+        namespace: restoredNamespace,
+        category: restoredMemoryType,
         importance: restoredImportance
       };
     } else if (mutation.operation === "DELETE") {
@@ -2003,6 +2295,11 @@ export async function rollbackMutation(
         mutation.old_importance !== null
           ? mutation.old_importance
           : existing.importance;
+      const restoredSourceEventIdsJson =
+        mutation.old_source_event_ids_json !== null &&
+        mutation.old_source_event_ids_json !== undefined
+          ? mutation.old_source_event_ids_json
+          : (existing.source_event_ids_json ?? "[]");
       const tokenCount = estimateTokens(
         [restoredTitle, restoredContent, restoredSummary ?? ""].filter(Boolean).join("\n")
       );
@@ -2011,18 +2308,20 @@ export async function rollbackMutation(
         title: existing.title,
         content: existing.content,
         summary: existing.summary,
-        importance: existing.importance
+        importance: existing.importance,
+        sourceEventIdsJson: existing.source_event_ids_json ?? "[]"
       };
       ctx.sql.exec(
         `UPDATE memories
          SET title = ?, content = ?, summary = ?, importance = ?, token_count = ?,
-             superseded_by = NULL, updated_at = ?
+             source_event_ids_json = ?, superseded_by = NULL, updated_at = ?
          WHERE id = ?`,
         restoredTitle,
         restoredContent,
         restoredSummary,
         restoredImportance,
         tokenCount,
+        restoredSourceEventIdsJson,
         now,
         mutation.memory_id
       );
@@ -2041,7 +2340,8 @@ export async function rollbackMutation(
         title: restoredTitle,
         content: restoredContent,
         summary: restoredSummary,
-        importance: restoredImportance
+        importance: restoredImportance,
+        sourceEventIdsJson: restoredSourceEventIdsJson
       };
       vectorAction = "upsert";
       vectorPayload = {

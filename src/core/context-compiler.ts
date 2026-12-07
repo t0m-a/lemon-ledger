@@ -1,4 +1,5 @@
 import type { ActiveDecisionRow, GraphTriple, RankedCandidate } from "../types";
+import { parseSourceEventIdsJson } from "./event-log";
 import { estimateTokens } from "./storage";
 
 export interface CompileLedgerContextInput {
@@ -69,8 +70,11 @@ function renderDecisionsSection(decisions: readonly ActiveDecisionRow[]): string
   }
   const lines = ["  <active_decisions>"];
   for (const d of decisions) {
+    const sourceEvents = parseSourceEventIdsJson(d.source_event_ids_json);
+    const provenanceAttr =
+      sourceEvents.length > 0 ? ` source_events="${sourceEvents.join(",")}"` : "";
     lines.push(
-      `    <decision id="${escapeXml(d.decision_id)}" namespace="${escapeXml(d.namespace)}" status="${escapeXml(d.status)}" created_at="${d.created_at}">`
+      `    <decision id="${escapeXml(d.decision_id)}" namespace="${escapeXml(d.namespace)}" status="${escapeXml(d.status)}" created_at="${d.created_at}"${provenanceAttr}>`
     );
     lines.push(`      <title>${escapeXml(d.title)}</title>`);
     lines.push(`      <rule>${escapeXml(d.decision)}</rule>`);
@@ -105,8 +109,12 @@ function renderMemoriesSection(memories: readonly RankedCandidate[]): string {
   }
   const lines = ["  <memories>"];
   for (const m of memories) {
+    const provenanceAttr =
+      Array.isArray(m.sourceEventIds) && m.sourceEventIds.length > 0
+        ? ` source_events="${m.sourceEventIds.join(",")}"`
+        : "";
     lines.push(
-      `    <memory id="${escapeXml(m.id)}" namespace="${escapeXml(m.namespace)}" type="${escapeXml(m.memoryType)}" score="${m.score.toFixed(6)}" importance="${m.importance.toFixed(2)}" confidence="${m.confidence.toFixed(2)}" updated_at="${m.updatedAt}">`
+      `    <memory id="${escapeXml(m.id)}" namespace="${escapeXml(m.namespace)}" type="${escapeXml(m.memoryType)}" score="${m.score.toFixed(6)}" importance="${m.importance.toFixed(2)}" confidence="${m.confidence.toFixed(2)}" updated_at="${m.updatedAt}"${provenanceAttr}>`
     );
     lines.push(`      <title>${escapeXml(m.title)}</title>`);
     if (m.summary && m.summary.trim().length > 0) {

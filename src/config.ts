@@ -65,22 +65,48 @@ function nonEmptyString(value: unknown): string | undefined {
 
 const MAX_REGEX_PATTERN_LENGTH = 256;
 
+const MAX_REGEX_INTERVAL_REPEAT = 64;
+
 function readQuantifier(
   pattern: string,
   index: number
-): { endIndex: number; isQuantified: boolean; isUnbounded: boolean; isNullable: boolean } {
+): {
+  endIndex: number;
+  isQuantified: boolean;
+  isUnbounded: boolean;
+  isNullable: boolean;
+  maxRepeat: number;
+} {
   const ch = pattern[index];
   if (ch === "*") {
     const lazy = pattern[index + 1] === "?" ? 1 : 0;
-    return { endIndex: index + 1 + lazy, isQuantified: true, isUnbounded: true, isNullable: true };
+    return {
+      endIndex: index + 1 + lazy,
+      isQuantified: true,
+      isUnbounded: true,
+      isNullable: true,
+      maxRepeat: Number.POSITIVE_INFINITY
+    };
   }
   if (ch === "+") {
     const lazy = pattern[index + 1] === "?" ? 1 : 0;
-    return { endIndex: index + 1 + lazy, isQuantified: true, isUnbounded: true, isNullable: false };
+    return {
+      endIndex: index + 1 + lazy,
+      isQuantified: true,
+      isUnbounded: true,
+      isNullable: false,
+      maxRepeat: Number.POSITIVE_INFINITY
+    };
   }
   if (ch === "?") {
     const lazy = pattern[index + 1] === "?" ? 1 : 0;
-    return { endIndex: index + 1 + lazy, isQuantified: true, isUnbounded: false, isNullable: true };
+    return {
+      endIndex: index + 1 + lazy,
+      isQuantified: true,
+      isUnbounded: false,
+      isNullable: true,
+      maxRepeat: 1
+    };
   }
   if (ch === "{") {
     const match = pattern.slice(index).match(/^\{(\d+)(?:,(\d*))?\}/);
@@ -89,6 +115,11 @@ function readQuantifier(
       const hasComma = match[0].includes(",");
       const maxStr = match[2];
       const isUnbounded = hasComma && maxStr === "";
+      const maxRepeat = isUnbounded
+        ? Number.POSITIVE_INFINITY
+        : maxStr && maxStr.length > 0
+          ? Math.max(min, Number(maxStr))
+          : min;
       const isNullable = min === 0;
       const afterBrace = index + match[0].length;
       const lazy = pattern[afterBrace] === "?" ? 1 : 0;
@@ -96,11 +127,18 @@ function readQuantifier(
         endIndex: afterBrace + lazy,
         isQuantified: true,
         isUnbounded,
-        isNullable
+        isNullable,
+        maxRepeat
       };
     }
   }
-  return { endIndex: index, isQuantified: false, isUnbounded: false, isNullable: false };
+  return {
+    endIndex: index,
+    isQuantified: false,
+    isUnbounded: false,
+    isNullable: false,
+    maxRepeat: 1
+  };
 }
 
 /**
@@ -180,6 +218,9 @@ export function isSafeRegexPattern(pattern: string): boolean {
       const group = stack.pop()!;
       const parent = stack[stack.length - 1];
       const q = readQuantifier(trimmed, i + 1);
+      if (!q.isUnbounded && q.maxRepeat > MAX_REGEX_INTERVAL_REPEAT) {
+        return false;
+      }
       if (q.isQuantified && (q.isUnbounded || trimmed[i + 1] === "{")) {
         if (group.hasQuantifier || group.hasAlternation) {
           return false;
@@ -190,10 +231,21 @@ export function isSafeRegexPattern(pattern: string): boolean {
           return false;
         }
         parent.prevUnbounded = true;
+      } else if (group.prevUnbounded) {
+        if (parent.prevUnbounded) {
+          return false;
+        }
+        parent.prevUnbounded = true;
       } else if (!q.isNullable) {
         parent.prevUnbounded = false;
       }
-      if (group.hasQuantifier || q.isUnbounded || trimmed[i + 1] === "{") {
+      if (group.dotWildcardCount > 0) {
+        parent.dotWildcardCount += group.dotWildcardCount;
+        if (parent.dotWildcardCount >= 2) {
+          return false;
+        }
+      }
+      if (group.hasQuantifier || q.isQuantified) {
         parent.hasQuantifier = true;
       }
       i = q.endIndex > i + 1 ? q.endIndex : i + 1;
@@ -245,7 +297,10 @@ export function isSafeRegexPattern(pattern: string): boolean {
     }
 
     const q = readQuantifier(trimmed, atomEnd);
-    if (q.isUnbounded || trimmed[atomEnd] === "{") {
+    if (!q.isUnbounded && q.maxRepeat > MAX_REGEX_INTERVAL_REPEAT) {
+      return false;
+    }
+    if (q.isQuantified) {
       currentFrame.hasQuantifier = true;
     }
     if (q.isUnbounded) {

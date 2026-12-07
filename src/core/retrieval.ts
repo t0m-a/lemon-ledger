@@ -11,6 +11,7 @@ import type {
   ScoreExplanation
 } from "../types";
 import { compileLedgerContext } from "./context-compiler";
+import { parseSourceEventIdsJson } from "./event-log";
 import { expandGraphSubgraph } from "./graph";
 import type { CoreContext } from "./storage";
 
@@ -33,6 +34,7 @@ interface InternalCandidate {
   importance: number;
   confidence: number;
   accessCount: number;
+  sourceEventIds: number[];
   updatedAt: number;
   lexicalRank: number | null;
   vectorRank: number | null;
@@ -89,6 +91,11 @@ function mapMemoryRowToCandidate(
     importance: Number(row.importance ?? 0.5),
     confidence: Number(row.confidence ?? 1.0),
     accessCount: Math.max(0, Number(row.access_count ?? 0)),
+    sourceEventIds: parseSourceEventIdsJson(
+      row.source_event_ids_json !== null && row.source_event_ids_json !== undefined
+        ? String(row.source_event_ids_json)
+        : null
+    ),
     updatedAt: Number(row.updated_at ?? 0),
     lexicalRank,
     vectorRank: null,
@@ -106,19 +113,20 @@ function hydrateMemoriesByIds(
     return hydrated;
   }
 
+  // Use json_each(?) so hydration always uses 3 bound parameters regardless of batch size
+  // (stays safely below Cloudflare Durable Object SQLite's 100-parameter hard limit).
   const BATCH_SIZE = 200;
   for (let i = 0; i < ids.length; i += BATCH_SIZE) {
     const batch = ids.slice(i, i + BATCH_SIZE);
-    const placeholders = batch.map(() => "?").join(", ");
     const rows = sql
       .exec<Record<string, SqlStorageValue>>(
         `SELECT id, namespace, memory_type, title, content, summary, source_uri,
-                token_count, importance, confidence, access_count, updated_at
+                token_count, importance, confidence, access_count, source_event_ids_json, updated_at
          FROM memories
-         WHERE id IN (${placeholders})
+         WHERE id IN (SELECT value FROM json_each(?))
            AND superseded_by IS NULL
            AND (? = 'global' OR namespace = ? OR namespace = 'global')`,
-        ...batch,
+        JSON.stringify(batch),
         namespace,
         namespace
       )
@@ -297,10 +305,14 @@ export async function retrieveHybridCandidates(
       if (Array.isArray(queryVec) && queryVec.length > 0) {
         let rawMatches: Array<{ id: string; score: number }> = [];
 
+        // Cloudflare Vectorize caps topK at 50 when returning metadata (100 with returnMetadata: "none").
+        // Retrieval only needs match IDs and scores (hydration reads full rows from DO SQLite).
+        const vectorTopK = Math.min(50, poolLimit);
+
         if (namespace === "global") {
           const vecRes = await ctx.env.VECTOR_INDEX.query(queryVec, {
-            topK: poolLimit,
-            returnMetadata: "all"
+            topK: vectorTopK,
+            returnMetadata: "none"
           });
           rawMatches = (vecRes.matches ?? []).map((m) => ({
             id: m.id,
@@ -309,14 +321,14 @@ export async function retrieveHybridCandidates(
         } else {
           const [nsRes, globalRes] = await Promise.all([
             ctx.env.VECTOR_INDEX.query(queryVec, {
-              topK: poolLimit,
+              topK: vectorTopK,
               namespace,
-              returnMetadata: "all"
+              returnMetadata: "none"
             }),
             ctx.env.VECTOR_INDEX.query(queryVec, {
-              topK: poolLimit,
+              topK: vectorTopK,
               namespace: "global",
-              returnMetadata: "all"
+              returnMetadata: "none"
             })
           ]);
           const merged = new Map<string, number>();
@@ -465,6 +477,7 @@ export async function retrieveHybridCandidates(
       importance: c.importance,
       confidence: c.confidence,
       accessCount: c.accessCount,
+      ...(c.sourceEventIds.length > 0 ? { sourceEventIds: c.sourceEventIds } : {}),
       updatedAt: c.updatedAt,
       score: finalScore
     };
@@ -569,7 +582,7 @@ export async function hybridRecall(
   try {
     const decisionRows = ctx.sql
       .exec<Record<string, SqlStorageValue>>(
-        `SELECT decision_id, namespace, title, decision, rationale, status, superseded_by, created_at
+        `SELECT decision_id, namespace, title, decision, rationale, status, superseded_by, source_event_ids_json, created_at
          FROM decisions
          WHERE status = 'active'
            AND (? = 'global' OR namespace = ? OR namespace = 'global')
@@ -591,6 +604,7 @@ export async function hybridRecall(
         row.superseded_by !== null && row.superseded_by !== undefined
           ? String(row.superseded_by)
           : null,
+      source_event_ids_json: String(row.source_event_ids_json ?? "[]"),
       created_at: Number(row.created_at ?? 0)
     }));
   } catch {

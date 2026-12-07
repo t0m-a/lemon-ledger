@@ -14,6 +14,7 @@ import type {
   RememberFactResult
 } from "../types";
 import { retireMemoryLinkedEdges, upsertGraphTriplesSync } from "./graph";
+import { serializeSourceEventIds } from "./event-log";
 
 export interface CoreContext {
   sql: SqlStorage;
@@ -78,6 +79,7 @@ function mapMemoryRow(row: Record<string, SqlStorageValue>): MemoryRecord {
         ? String(row.superseded_by)
         : null,
     metadata_json: String(row.metadata_json ?? "{}"),
+    source_event_ids_json: String(row.source_event_ids_json ?? "[]"),
     created_at: Number(row.created_at ?? 0),
     updated_at: Number(row.updated_at ?? 0),
     last_accessed_at: Number(row.last_accessed_at ?? 0)
@@ -91,8 +93,57 @@ export function runSyncTransaction<T>(ctx: CoreContext, fn: () => T): T {
   return fn();
 }
 
+function hasColumn(sql: SqlStorage, tableName: string, columnName: string): boolean {
+  const rows = sql
+    .exec<Record<string, SqlStorageValue>>(`PRAGMA table_info(${tableName})`)
+    .toArray();
+  return rows.some((r) => String(r.name) === columnName);
+}
+
 export function initLedgerSchema(sql: SqlStorage): void {
   sql.exec(SCHEMA_DDL);
+
+  // Idempotent v0.1.x schema upgrades for pre-existing Durable Object SQLite instances
+  if (!hasColumn(sql, "memories", "source_event_ids_json")) {
+    sql.exec("ALTER TABLE memories ADD COLUMN source_event_ids_json TEXT NOT NULL DEFAULT '[]'");
+  }
+  sql.exec(
+    "CREATE INDEX IF NOT EXISTS idx_memories_source_events ON memories(source_event_ids_json) WHERE source_event_ids_json != '[]'"
+  );
+
+  if (!hasColumn(sql, "decisions", "source_event_ids_json")) {
+    sql.exec("ALTER TABLE decisions ADD COLUMN source_event_ids_json TEXT NOT NULL DEFAULT '[]'");
+  }
+  sql.exec(
+    "CREATE INDEX IF NOT EXISTS idx_decisions_source_events ON decisions(source_event_ids_json) WHERE source_event_ids_json != '[]'"
+  );
+
+  if (!hasColumn(sql, "memory_mutations", "old_source_event_ids_json")) {
+    sql.exec("ALTER TABLE memory_mutations ADD COLUMN old_source_event_ids_json TEXT");
+  }
+  if (!hasColumn(sql, "memory_mutations", "new_source_event_ids_json")) {
+    sql.exec("ALTER TABLE memory_mutations ADD COLUMN new_source_event_ids_json TEXT");
+  }
+  if (!hasColumn(sql, "memory_mutations", "old_namespace")) {
+    sql.exec("ALTER TABLE memory_mutations ADD COLUMN old_namespace TEXT");
+  }
+  if (!hasColumn(sql, "memory_mutations", "old_memory_type")) {
+    sql.exec("ALTER TABLE memory_mutations ADD COLUMN old_memory_type TEXT");
+  }
+  if (!hasColumn(sql, "memory_mutations", "old_metadata_json")) {
+    sql.exec("ALTER TABLE memory_mutations ADD COLUMN old_metadata_json TEXT");
+  }
+  if (!hasColumn(sql, "memory_mutations", "old_source_uri")) {
+    sql.exec("ALTER TABLE memory_mutations ADD COLUMN old_source_uri TEXT");
+  }
+
+  // Idempotent backfill for episodic_logs_fts when upgrading an existing ledger with prior events
+  sql.exec(
+    `INSERT INTO episodic_logs_fts(rowid, log_id, session_id, client_id, event_type, payload)
+     SELECT e.log_id, e.log_id, e.session_id, e.client_id, e.event_type, e.payload
+     FROM episodic_logs e
+     WHERE NOT EXISTS (SELECT 1 FROM episodic_logs_fts f WHERE f.rowid = e.log_id)`
+  );
 }
 
 export function estimateTokens(text: string): number {
@@ -173,7 +224,7 @@ export function getMemoryById(sql: SqlStorage, id: string): MemoryRecord | null 
       `SELECT id, namespace, memory_type, title, content, summary, source_uri,
               token_count, importance, confidence, access_count, validated_count,
               invalidated_count, last_validated_at, superseded_by, metadata_json,
-              created_at, updated_at, last_accessed_at
+              source_event_ids_json, created_at, updated_at, last_accessed_at
        FROM memories
        WHERE id = ?
        LIMIT 1`,
@@ -256,6 +307,8 @@ export async function rememberFact(
   const explicitId = params.id?.trim() || null;
   const metadataJson = normalizeMetadata(params.metadata);
   const metadataTexts = params.metadata ? collectPolicyStrings(params.metadata) : [];
+  const hasExplicitSourceEventIds = params.sourceEventIds !== undefined;
+  const sourceEventIdsJson = serializeSourceEventIds(params.sourceEventIds);
 
   checkPolicy(ctx, [
     explicitId,
@@ -292,12 +345,19 @@ export async function rememberFact(
     const now = Math.floor(Date.now() / 1000);
     const operation: "INSERT" | "UPDATE" = existing ? "UPDATE" : "INSERT";
 
+    const persistedSourceEventIdsJson = existing
+      ? hasExplicitSourceEventIds
+        ? sourceEventIdsJson
+        : (existing.source_event_ids_json ?? "[]")
+      : sourceEventIdsJson;
+
     if (existing) {
       ctx.sql.exec(
         `UPDATE memories
          SET namespace = ?, memory_type = ?, title = ?, content = ?, summary = ?,
              source_uri = ?, token_count = ?, importance = ?, confidence = ?,
-             superseded_by = NULL, metadata_json = ?, updated_at = ?, last_accessed_at = ?
+             superseded_by = NULL, metadata_json = ?, source_event_ids_json = ?,
+             updated_at = ?, last_accessed_at = ?
          WHERE id = ?`,
         namespace,
         memoryType,
@@ -309,6 +369,7 @@ export async function rememberFact(
         importance,
         confidence,
         metadataJson,
+        persistedSourceEventIdsJson,
         now,
         now,
         id
@@ -317,9 +378,9 @@ export async function rememberFact(
       ctx.sql.exec(
         `INSERT INTO memories (
            id, namespace, memory_type, title, content, summary, source_uri,
-           token_count, importance, confidence, metadata_json,
+           token_count, importance, confidence, metadata_json, source_event_ids_json,
            created_at, updated_at, last_accessed_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         id,
         namespace,
         memoryType,
@@ -331,6 +392,7 @@ export async function rememberFact(
         importance,
         confidence,
         metadataJson,
+        persistedSourceEventIdsJson,
         now,
         now,
         now
@@ -341,10 +403,11 @@ export async function rememberFact(
       .exec<Record<string, SqlStorageValue>>(
         `INSERT INTO memory_mutations (
            memory_id, namespace, memory_type, operation, client_id,
-           old_title, old_content, old_summary, old_importance,
-           new_title, new_content, new_summary, new_importance,
+           old_title, old_content, old_summary, old_importance, old_source_event_ids_json,
+           old_namespace, old_memory_type, old_metadata_json, old_source_uri,
+           new_title, new_content, new_summary, new_importance, new_source_event_ids_json,
            source_uri, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          RETURNING mutation_id`,
         id,
         namespace,
@@ -355,10 +418,16 @@ export async function rememberFact(
         existing ? existing.content : null,
         existing ? existing.summary : null,
         existing ? existing.importance : null,
+        existing ? (existing.source_event_ids_json ?? "[]") : null,
+        existing ? existing.namespace : null,
+        existing ? existing.memory_type : null,
+        existing ? existing.metadata_json : null,
+        existing ? existing.source_uri : null,
         title,
         content,
         summary,
         importance,
+        persistedSourceEventIdsJson,
         sourceUri,
         now
       )
@@ -520,10 +589,10 @@ export async function forgetMemory(
       .exec<Record<string, SqlStorageValue>>(
         `INSERT INTO memory_mutations (
            memory_id, namespace, memory_type, operation, client_id,
-           old_title, old_content, old_summary, old_importance,
-           new_title, new_content, new_summary, new_importance,
+           old_title, old_content, old_summary, old_importance, old_source_event_ids_json,
+           new_title, new_content, new_summary, new_importance, new_source_event_ids_json,
            source_uri, created_at
-         ) VALUES (?, ?, ?, 'DELETE', ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?)
+         ) VALUES (?, ?, ?, 'DELETE', ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, ?, ?)
          RETURNING mutation_id`,
         memoryId,
         existing.namespace,
@@ -533,6 +602,7 @@ export async function forgetMemory(
         existing.content,
         existing.summary,
         existing.importance,
+        existing.source_event_ids_json ?? "[]",
         existing.source_uri,
         now
       )

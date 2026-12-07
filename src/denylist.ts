@@ -127,7 +127,14 @@ export function parseDenylistPatterns(b64?: string): RegExp[] {
 }
 
 /**
- * Evaluates candidate text fields (capped at 64 KB per field) against compiled `CONTENT_DENYLIST_B64` patterns.
+ * Overlap window (in chars) between consecutive 64 KB denylist scan chunks so
+ * patterns spanning a chunk boundary are still detected without unbounded regex input.
+ */
+const DENYLIST_CHUNK_OVERLAP = 512;
+
+/**
+ * Evaluates candidate text fields against compiled `CONTENT_DENYLIST_B64` patterns
+ * using bounded 64 KB overlapping chunks so large payloads cannot bypass policy past 64 KB.
  */
 export function checkContentPolicy(
   texts: Array<string | undefined | null>,
@@ -138,15 +145,23 @@ export function checkContentPolicy(
     return { allowed: true, matchedPatterns: [] };
   }
 
+  const step = Math.max(1, MAX_DENYLIST_SCAN_LENGTH - DENYLIST_CHUNK_OVERLAP);
   const matchedSet = new Set<string>();
   for (const text of texts) {
     if (text == null || text.length === 0) continue;
-    const sample =
-      text.length > MAX_DENYLIST_SCAN_LENGTH ? text.slice(0, MAX_DENYLIST_SCAN_LENGTH) : text;
-    for (const regex of patterns) {
-      regex.lastIndex = 0;
-      if (regex.test(sample)) {
-        matchedSet.add(regex.source);
+    for (let offset = 0; offset < text.length; offset += step) {
+      const sample =
+        text.length - offset > MAX_DENYLIST_SCAN_LENGTH
+          ? text.slice(offset, offset + MAX_DENYLIST_SCAN_LENGTH)
+          : text.slice(offset);
+      for (const regex of patterns) {
+        regex.lastIndex = 0;
+        if (regex.test(sample)) {
+          matchedSet.add(regex.source);
+        }
+      }
+      if (offset + MAX_DENYLIST_SCAN_LENGTH >= text.length) {
+        break;
       }
     }
   }

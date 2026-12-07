@@ -61,6 +61,7 @@ export interface MemoryRecord {
   last_validated_at: number | null;
   superseded_by: string | null;
   metadata_json: string;
+  source_event_ids_json?: string;
   created_at: number;
   updated_at: number;
   last_accessed_at: number;
@@ -131,6 +132,7 @@ export interface RememberFactParams {
   importance?: number;
   confidence?: number;
   metadata?: Record<string, unknown>;
+  sourceEventIds?: number[];
   triples?: GraphTripleInput[];
   clientId?: string;
 }
@@ -218,6 +220,7 @@ export interface RankedCandidate {
   importance: number;
   confidence: number;
   accessCount?: number;
+  sourceEventIds?: number[];
   updatedAt: number;
   score: number;
   explanation?: ScoreExplanation;
@@ -248,6 +251,7 @@ export interface LogDecisionParams {
   decision: string;
   rationale: string;
   supersedes?: string;
+  sourceEventIds?: number[];
   clientId?: string;
 }
 
@@ -259,6 +263,7 @@ export interface ActiveDecisionRow {
   rationale: string;
   status: "active" | "superseded" | "deprecated";
   superseded_by: string | null;
+  source_event_ids_json?: string;
   created_at: number;
 }
 
@@ -300,6 +305,34 @@ export interface LogEpisodicEventResult {
   clientId: string;
   eventType: EpisodicEventType;
   nextConsolidationAlarmMs: number | null;
+}
+
+export type EventLogQueryMode = "describe" | "search" | "window" | "sql";
+
+export interface QueryEventLogParams {
+  mode: EventLogQueryMode;
+  query?: string;
+  logId?: number;
+  windowRadius?: number;
+  sessionId?: string;
+  clientId?: string;
+  eventType?: EpisodicEventType;
+  sql?: string;
+  limit?: number;
+}
+
+export interface QueryEventLogResult {
+  mode: EventLogQueryMode;
+  totalEvents?: number;
+  pendingEvents?: number;
+  consolidatedEvents?: number;
+  quarantinedEvents?: number;
+  ftsSyncedEvents?: number;
+  columns?: string[];
+  rows?: Array<Record<string, unknown>>;
+  events?: EpisodicLogRow[];
+  rowCount: number;
+  truncated?: boolean;
 }
 
 export type OutcomeStatus = "success" | "partial" | "failure" | "abandoned";
@@ -379,7 +412,11 @@ export interface ValidateMemoryResult {
   autoRetired: boolean;
 }
 
-export type ConflictType = "semantic_contradiction" | "triple_conflict" | "adr_drift";
+export type ConflictType =
+  | "semantic_contradiction"
+  | "triple_conflict"
+  | "adr_drift"
+  | "outcome_failure_audit";
 export type ConflictSeverity = "low" | "medium" | "high";
 export type ConflictAction = "keep" | "supersede" | "merge" | "dismiss";
 
@@ -450,10 +487,16 @@ export interface MutationAuditRow {
   old_content: string | null;
   old_summary: string | null;
   old_importance: number | null;
+  old_source_event_ids_json?: string | null;
+  old_namespace?: string | null;
+  old_memory_type?: string | null;
+  old_metadata_json?: string | null;
+  old_source_uri?: string | null;
   new_title: string | null;
   new_content: string | null;
   new_summary: string | null;
   new_importance: number | null;
+  new_source_event_ids_json?: string | null;
   source_uri: string | null;
   rolled_back: number;
   created_at: number;
@@ -509,6 +552,7 @@ export interface ConsolidationResult {
   eventsProcessed: number;
   digestMemoryId: string | null;
   conflictsDetected: number;
+  failureOutcomeAuditsCount: number;
   decayedMemories: number;
   nextAlarmMs: number | null;
 }
@@ -632,6 +676,7 @@ export interface LedgerServiceContract {
   hybridRecall(params: HybridRecallParams): Promise<HybridRecallResult>;
   logDecision(params: LogDecisionParams): Promise<LogDecisionResult>;
   logEpisodicEvent(params: LogEpisodicEventParams): Promise<LogEpisodicEventResult>;
+  queryEventLog(params: QueryEventLogParams): Promise<QueryEventLogResult>;
   recordOutcome(params: RecordOutcomeParams): Promise<OutcomeRow>;
   rememberFact(params: RememberFactParams): Promise<RememberFactResult>;
   resolveConflict(params: ResolveConflictParams): Promise<ResolveConflictResult>;

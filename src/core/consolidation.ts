@@ -10,7 +10,8 @@ import type {
   LogEpisodicEventParams,
   LogEpisodicEventResult
 } from "../types";
-import { auditContradictions, logMutation } from "./governance";
+import { auditContradictions, auditFailureOutcomes, logMutation } from "./governance";
+import { serializeSourceEventIds } from "./event-log";
 import { upsertGraphTriplesSync } from "./graph";
 import {
   deterministicId,
@@ -302,7 +303,7 @@ function applyTemporalDecaySync(
        FROM memories
        WHERE superseded_by IS NULL
          AND validated_count = 0
-         AND last_validated_at IS NULL`
+         AND (last_validated_at IS NULL OR invalidated_count > 0)`
     )
     .toArray();
 
@@ -441,6 +442,7 @@ export async function runConsolidation(
   let eventsProcessed = 0;
   let digestMemoryId: string | null = null;
   let conflictsDetected = 0;
+  let failureOutcomeAuditsCount = 0;
   let decayedMemories = 0;
   let nextAlarmMs: number | null = null;
   let vectorRecord: {
@@ -550,10 +552,22 @@ export async function runConsolidation(
             )
           );
           const quarantined = runSyncTransaction(ctx, () => {
+            const unclaimed = ctx.sql
+              .exec<Record<string, SqlStorageValue>>(
+                `SELECT log_id FROM episodic_logs
+                 WHERE consolidated = 0
+                   AND log_id IN (SELECT value FROM json_each(?))`,
+                JSON.stringify(quarantineIds)
+              )
+              .toArray()
+              .map((r) => Number(r.log_id));
+            if (unclaimed.length === 0) {
+              return { runId: null, eventsProcessed: 0 };
+            }
             // consolidated = 2 marks logs as quarantined by content policy so they never block head-of-line
             ctx.sql.exec(
-              "UPDATE episodic_logs SET consolidated = 2 WHERE log_id IN (SELECT value FROM json_each(?))",
-              JSON.stringify(quarantineIds)
+              "UPDATE episodic_logs SET consolidated = 2 WHERE consolidated = 0 AND log_id IN (SELECT value FROM json_each(?))",
+              JSON.stringify(unclaimed)
             );
             const runRows = ctx.sql
               .exec<Record<string, SqlStorageValue>>(
@@ -562,16 +576,16 @@ export async function runConsolidation(
                    digest_title, digest_content, trigger_source, created_at
                  ) VALUES (NULL, ?, ?, ?, ?, NULL, 'policy_quarantine', ?)
                  RETURNING run_id`,
-                quarantineIds.length,
+                unclaimed.length,
                 JSON.stringify(quarantineClients),
-                JSON.stringify(quarantineIds),
+                JSON.stringify(unclaimed),
                 "Quarantined consolidation batch (content policy)",
                 now
               )
               .toArray();
             return {
               runId: Number(runRows[0].run_id),
-              eventsProcessed: quarantineIds.length
+              eventsProcessed: unclaimed.length
             };
           });
           runId = quarantined.runId;
@@ -598,13 +612,33 @@ export async function runConsolidation(
       const cleanTrigger = (triggerSource ?? "alarm").trim() || "alarm";
 
       const persisted = runSyncTransaction(ctx, () => {
+        // Re-verify inside the write transaction that the selected logs are still unconsolidated
+        // so concurrent/overlapping invocations cannot duplicate consolidation_runs or mutations.
+        const stillPendingRows = ctx.sql
+          .exec<Record<string, SqlStorageValue>>(
+            `SELECT log_id FROM episodic_logs
+             WHERE consolidated = 0
+               AND log_id IN (SELECT value FROM json_each(?))`,
+            JSON.stringify(logIds)
+          )
+          .toArray();
+        if (stillPendingRows.length === 0) {
+          return {
+            runId: null,
+            digestMemoryId: null,
+            eventsProcessed: 0
+          };
+        }
+
+        const claimedLogIds = stillPendingRows.map((r) => Number(r.log_id));
         const existingMem = getMemoryById(ctx.sql, candidateMemId);
+        const sourceEventIdsJson = serializeSourceEventIds(claimedLogIds);
         if (existingMem) {
           ctx.sql.exec(
             `UPDATE memories
              SET namespace = ?, memory_type = 'episodic_summary', title = ?, content = ?, summary = ?,
                  token_count = ?, importance = ?, confidence = 0.7, superseded_by = NULL,
-                 updated_at = ?, last_accessed_at = ?
+                 source_event_ids_json = ?, updated_at = ?, last_accessed_at = ?
              WHERE id = ?`,
             digestNamespace,
             digest.title,
@@ -612,6 +646,7 @@ export async function runConsolidation(
             digest.summary,
             tokenCount,
             digest.importance,
+            sourceEventIdsJson,
             now,
             now,
             candidateMemId
@@ -620,9 +655,9 @@ export async function runConsolidation(
           ctx.sql.exec(
             `INSERT INTO memories (
                id, namespace, memory_type, title, content, summary, source_uri,
-               token_count, importance, confidence, metadata_json,
+               token_count, importance, confidence, metadata_json, source_event_ids_json,
                created_at, updated_at, last_accessed_at
-             ) VALUES (?, ?, 'episodic_summary', ?, ?, ?, NULL, ?, ?, 0.7, '{}', ?, ?, ?)`,
+             ) VALUES (?, ?, 'episodic_summary', ?, ?, ?, NULL, ?, ?, 0.7, '{}', ?, ?, ?, ?)`,
             candidateMemId,
             digestNamespace,
             digest.title,
@@ -630,6 +665,7 @@ export async function runConsolidation(
             digest.summary,
             tokenCount,
             digest.importance,
+            sourceEventIdsJson,
             now,
             now,
             now
@@ -647,14 +683,16 @@ export async function runConsolidation(
                 title: existingMem.title,
                 content: existingMem.content,
                 summary: existingMem.summary,
-                importance: existingMem.importance
+                importance: existingMem.importance,
+                sourceEventIdsJson: existingMem.source_event_ids_json ?? "[]"
               }
             : null,
           afterData: {
             title: digest.title,
             content: digest.content,
             summary: digest.summary,
-            importance: digest.importance
+            importance: digest.importance,
+            sourceEventIdsJson
           },
           createdAt: now
         });
@@ -674,8 +712,8 @@ export async function runConsolidation(
         }
 
         ctx.sql.exec(
-          "UPDATE episodic_logs SET consolidated = 1 WHERE log_id IN (SELECT value FROM json_each(?))",
-          JSON.stringify(logIds)
+          "UPDATE episodic_logs SET consolidated = 1 WHERE consolidated = 0 AND log_id IN (SELECT value FROM json_each(?))",
+          JSON.stringify(claimedLogIds)
         );
 
         const runRows = ctx.sql
@@ -686,9 +724,9 @@ export async function runConsolidation(
              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
              RETURNING run_id`,
             candidateMemId,
-            pendingLogs.length,
+            claimedLogIds.length,
             JSON.stringify(clients),
-            JSON.stringify(logIds),
+            JSON.stringify(claimedLogIds),
             digest.title,
             digest.content,
             cleanTrigger,
@@ -699,20 +737,22 @@ export async function runConsolidation(
         return {
           runId: Number(runRows[0].run_id),
           digestMemoryId: candidateMemId,
-          eventsProcessed: pendingLogs.length
+          eventsProcessed: claimedLogIds.length
         };
       });
 
       runId = persisted.runId;
       digestMemoryId = persisted.digestMemoryId;
       eventsProcessed = persisted.eventsProcessed;
-      vectorRecord = {
-        id: candidateMemId,
-        text: [digest.title, digest.summary ?? "", digest.content].filter(Boolean).join("\n"),
-        namespace: digestNamespace,
-        category: "episodic_summary",
-        importance: digest.importance
-      };
+      if (persisted.digestMemoryId) {
+        vectorRecord = {
+          id: candidateMemId,
+          text: [digest.title, digest.summary ?? "", digest.content].filter(Boolean).join("\n"),
+          namespace: digestNamespace,
+          category: "episodic_summary",
+          importance: digest.importance
+        };
+      }
       }
     }
   }
@@ -735,6 +775,18 @@ export async function runConsolidation(
       conflictsDetected = 0;
     }
 
+    // Closed-loop consolidation: scan recent failure/negative-feedback outcomes
+    // and stage any unflagged cited active memories for L2 re-verification.
+    try {
+      failureOutcomeAuditsCount = auditFailureOutcomes(ctx, {
+        runId,
+        hours: 24
+      });
+      conflictsDetected += failureOutcomeAuditsCount;
+    } catch {
+      failureOutcomeAuditsCount = 0;
+    }
+
     decayedMemories = runSyncTransaction(ctx, () => {
       refreshEntityPageRankSync(ctx.sql, now);
       return applyTemporalDecaySync(ctx.sql, ctx.config.consolidation.halfLifeDays, now);
@@ -748,6 +800,7 @@ export async function runConsolidation(
     eventsProcessed,
     digestMemoryId,
     conflictsDetected,
+    failureOutcomeAuditsCount,
     decayedMemories,
     nextAlarmMs
   };

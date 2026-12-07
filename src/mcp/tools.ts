@@ -12,6 +12,7 @@ import type {
   HybridRecallParams,
   LedgerServiceContract,
   OvernightDiffParams,
+  QueryEventLogParams,
   RecordOutcomeParams,
   RememberFactParams,
   ResolveConflictParams,
@@ -27,6 +28,7 @@ export const MCP_TOOL_NAMES = [
   "hybrid_recall",
   "log_decision",
   "log_episodic_event",
+  "query_event_log",
   "record_outcome",
   "remember_fact",
   "resolve_conflict",
@@ -119,6 +121,11 @@ const rememberFactFields = {
     .record(z.string(), z.unknown())
     .optional()
     .describe("Optional structured key-value metadata JSON."),
+  sourceEventIds: z
+    .array(z.number().int().positive())
+    .max(200)
+    .optional()
+    .describe("Optional L2 episodic_logs.log_id provenance lineage IDs backing this memory."),
   triples: z
     .array(graphTripleInputSchema)
     .optional()
@@ -399,6 +406,11 @@ export function registerLedgerTools(
           .string()
           .optional()
           .describe("Optional ID of an existing active ADR superseded by this decision."),
+        sourceEventIds: z
+          .array(z.number().int().positive())
+          .max(200)
+          .optional()
+          .describe("Optional L2 episodic_logs.log_id provenance lineage IDs backing this decision."),
         clientId: z
           .string()
           .optional()
@@ -456,7 +468,70 @@ export function registerLedgerTools(
       )
   );
 
-  // 8. record_outcome
+  // 8. query_event_log
+  server.registerTool(
+    "query_event_log",
+    {
+      title: "Query Event Log (Read-Only L2)",
+      description:
+        "Inspect the immutable L2 episodic event store using read-only describe, FTS5 search, log_id window, or guarded SELECT SQL modes.",
+      inputSchema: z.object({
+        mode: z
+          .enum(["describe", "search", "window", "sql"])
+          .describe("L2 drill-down mode: 'describe', 'search', 'window', or read-only 'sql'."),
+        query: z
+          .string()
+          .optional()
+          .describe("FTS5 search query string for mode 'search'."),
+        logId: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe("Center episodic log_id for mode 'window'."),
+        windowRadius: z
+          .number()
+          .int()
+          .min(0)
+          .max(50)
+          .optional()
+          .describe("Number of neighboring log_ids before and after logId in mode 'window' (0-50, defaults to 5)."),
+        sessionId: z
+          .string()
+          .optional()
+          .describe("Optional session_id filter for mode 'search' or 'window'."),
+        clientId: z
+          .string()
+          .optional()
+          .describe("Optional client_id filter for mode 'search'."),
+        eventType: z
+          .enum([
+            "tool_call",
+            "observation",
+            "checkpoint",
+            "architecture_review",
+            "bug_resolution",
+            "error_resolution"
+          ])
+          .optional()
+          .describe("Optional event_type filter for mode 'search'."),
+        sql: z
+          .string()
+          .optional()
+          .describe("Single read-only SELECT or WITH SQL statement for mode 'sql' (executed with PRAGMA query_only = ON)."),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(100)
+          .optional()
+          .describe("Maximum rows or events to return for 'search' or 'sql' (1-100, defaults to 20).")
+      })
+    },
+    async (args) => runTool(() => service.queryEventLog(args as QueryEventLogParams))
+  );
+
+  // 9. record_outcome
   server.registerTool(
     "record_outcome",
     {

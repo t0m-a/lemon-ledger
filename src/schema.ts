@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS memories (
     last_validated_at INTEGER,
     superseded_by TEXT REFERENCES memories(id),
     metadata_json TEXT NOT NULL DEFAULT '{}',
+    source_event_ids_json TEXT NOT NULL DEFAULT '[]',
     created_at INTEGER NOT NULL DEFAULT (unixepoch()),
     updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
     last_accessed_at INTEGER NOT NULL DEFAULT (unixepoch())
@@ -103,6 +104,7 @@ CREATE TABLE IF NOT EXISTS decisions (
     rationale TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'active',        -- 'active' | 'superseded' | 'deprecated'
     superseded_by TEXT REFERENCES decisions(decision_id),
+    source_event_ids_json TEXT NOT NULL DEFAULT '[]',
     created_at INTEGER NOT NULL DEFAULT (unixepoch())
 );
 
@@ -123,6 +125,34 @@ CREATE TABLE IF NOT EXISTS episodic_logs (
 CREATE INDEX IF NOT EXISTS idx_episodic_unconsolidated
     ON episodic_logs(consolidated, created_at ASC);
 
+-- 6b. FTS5 Virtual Table for Tier-2 Immutable Event Store (L2 Read-Only Drill-Down)
+CREATE VIRTUAL TABLE IF NOT EXISTS episodic_logs_fts USING fts5(
+    log_id UNINDEXED,
+    session_id,
+    client_id,
+    event_type,
+    payload,
+    tokenize='porter unicode61 remove_diacritics 2'
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_episodic_logs_ai AFTER INSERT ON episodic_logs
+BEGIN
+    INSERT INTO episodic_logs_fts(rowid, log_id, session_id, client_id, event_type, payload)
+    VALUES (NEW.log_id, NEW.log_id, NEW.session_id, NEW.client_id, NEW.event_type, NEW.payload);
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_episodic_logs_ad AFTER DELETE ON episodic_logs
+BEGIN
+    DELETE FROM episodic_logs_fts WHERE rowid = OLD.log_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_episodic_logs_au AFTER UPDATE ON episodic_logs
+BEGIN
+    DELETE FROM episodic_logs_fts WHERE rowid = OLD.log_id;
+    INSERT INTO episodic_logs_fts(rowid, log_id, session_id, client_id, event_type, payload)
+    VALUES (NEW.log_id, NEW.log_id, NEW.session_id, NEW.client_id, NEW.event_type, NEW.payload);
+END;
+
 -- 7. Memory Mutation Audit Trail (Before/After Diffs, Client Attribution & Atomic Rollback)
 CREATE TABLE IF NOT EXISTS memory_mutations (
     mutation_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -135,10 +165,16 @@ CREATE TABLE IF NOT EXISTS memory_mutations (
     old_content TEXT,
     old_summary TEXT,
     old_importance REAL,
+    old_source_event_ids_json TEXT,
+    old_namespace TEXT,
+    old_memory_type TEXT,
+    old_metadata_json TEXT,
+    old_source_uri TEXT,
     new_title TEXT,
     new_content TEXT,
     new_summary TEXT,
     new_importance REAL,
+    new_source_event_ids_json TEXT,
     source_uri TEXT,
     rolled_back INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL DEFAULT (unixepoch())
@@ -170,7 +206,7 @@ CREATE TABLE IF NOT EXISTS memory_conflicts (
     conflict_id INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id INTEGER,
     namespace TEXT NOT NULL DEFAULT 'global',
-    conflict_type TEXT NOT NULL DEFAULT 'semantic_contradiction', -- 'semantic_contradiction' | 'triple_conflict' | 'adr_drift'
+    conflict_type TEXT NOT NULL DEFAULT 'semantic_contradiction', -- 'semantic_contradiction' | 'triple_conflict' | 'adr_drift' | 'outcome_failure_audit'
     severity TEXT NOT NULL DEFAULT 'medium',      -- 'low' | 'medium' | 'high'
     existing_memory_id TEXT,
     existing_title TEXT,
@@ -286,6 +322,7 @@ SELECT
     m.validated_count,
     m.invalidated_count,
     m.last_validated_at,
+    m.source_event_ids_json,
     m.updated_at,
     f.raw_bm25,
     EXP(-0.693147 * MAX(0, (?3 - m.updated_at)) / ?4) AS recency_decay,

@@ -7,6 +7,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { loadLedgerConfig, type CompiledLedgerConfig } from "./config";
 import { logEpisodicEvent, runConsolidation } from "./core/consolidation";
+import { queryEventLog } from "./core/event-log";
 import {
   auditContradictions,
   getConflicts,
@@ -56,6 +57,8 @@ import type {
   OutcomeRow,
   OvernightDiffParams,
   OvernightDiffResult,
+  QueryEventLogParams,
+  QueryEventLogResult,
   RecordOutcomeParams,
   ReindexMemoriesParams,
   RememberFactParams,
@@ -81,6 +84,7 @@ export class LemonLedgerDO extends DurableObject<Env> implements LedgerServiceCo
   private readonly config: CompiledLedgerConfig;
   private readonly llm: LlmProvider;
   private schemaReady = false;
+  private consolidationInFlight: Promise<ConsolidationResult> | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -260,6 +264,10 @@ export class LemonLedgerDO extends DurableObject<Env> implements LedgerServiceCo
     return logEpisodicEvent(this.getCoreContext(), params);
   }
 
+  async queryEventLog(params: QueryEventLogParams): Promise<QueryEventLogResult> {
+    return queryEventLog(this.getCoreContext(), params);
+  }
+
   async recordOutcome(params: RecordOutcomeParams): Promise<OutcomeRow> {
     return recordOutcome(this.getCoreContext(), params);
   }
@@ -296,7 +304,15 @@ export class LemonLedgerDO extends DurableObject<Env> implements LedgerServiceCo
   }
 
   async runConsolidation(triggerSource = "alarm"): Promise<ConsolidationResult> {
-    return runConsolidation(this.getCoreContext(), triggerSource);
+    if (this.consolidationInFlight) {
+      return this.consolidationInFlight;
+    }
+    this.consolidationInFlight = runConsolidation(this.getCoreContext(), triggerSource).finally(
+      () => {
+        this.consolidationInFlight = null;
+      }
+    );
+    return this.consolidationInFlight;
   }
 
   async enqueueOrRunJob(

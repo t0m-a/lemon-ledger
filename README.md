@@ -5,7 +5,7 @@
 **Model-agnostic persistent memory and active context ledger for AI coding agents on Cloudflare Edge.**
 
 [![Release](https://img.shields.io/badge/release-v0.1.0-f5c518?style=flat-square&logo=github)](https://github.com/t0m-a/lemon-ledger/releases/tag/v0.1.0)
-[![Phase](https://img.shields.io/badge/phase-v0.1%20Core%20Live-2ea44f?style=flat-square)](https://lemonledger.dev/health)
+[![Phase](https://img.shields.io/badge/phase-v0.1.x%20L0%2FL1%2FL2%20Live-2ea44f?style=flat-square)](https://lemonledger.dev/health)
 [![License](https://img.shields.io/badge/license-Apache--2.0%20%2F%20MIT-blue?style=flat-square)](./LICENSE-APACHE)
 [![MCP](https://img.shields.io/badge/protocol-MCP%20Streamable%20HTTP-6f42c1?style=flat-square)](https://modelcontextprotocol.io)
 
@@ -16,7 +16,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Zod](https://img.shields.io/badge/Zod-v4-3E67B1?style=flat-square&logo=zod&logoColor=white)](https://zod.dev/)
 
-[Live Edge Endpoint (`lemonledger.dev`)](https://lemonledger.dev/health) · [Architecture](#architecture) · [12 MCP Tools](#12-tool-mcp-surface) · [5-Minute Deploy](#5-minute-self-hosted-deployment) · [Connect Clients](#connecting-mcp-clients) · [Roadmap](#4-milestone-rollout)
+[Live Edge Endpoint (`lemonledger.dev`)](https://lemonledger.dev/health) · [Architecture](#architecture) · [13 MCP Tools](#13-tool-mcp-surface) · [5-Minute Deploy](#5-minute-self-hosted-deployment) · [Connect Clients](#connecting-mcp-clients) · [Roadmap](#4-milestone-rollout)
 
 </div>
 
@@ -32,7 +32,7 @@ Most AI memory tools are passive vector dumps that silently accumulate stale fac
 * **CQRS Event-Sourced Memory Hierarchy (`L0` / `L1` / `L2`):**
   * **L0 — Hot Context Cache & Proactive Normative Layer:** Relevance-ranked immutable Architectural Decision Records (ADRs, `<= 25%` budget), `get_overnight_diff` session hydration, and semantic contradiction invalidation (`memory_conflicts`).
   * **L1 — Hybrid Semantic & Relational Projection Index:** Co-locates Durable Object **SQLite + FTS5 (weighted BM25)**, **Cloudflare Vectorize (`bge-m3` 1024-dim)**, **1 to 2-hop temporal Knowledge Graph**, **Reciprocal Rank Fusion (RRF)** with synaptic `accessBoost` & spaced-repetition half-life extension, **Stage-2 cross-encoder reranking (`bge-reranker-base`)**, and a **token-budgeted U-shaped `<ledger_context>` XML compiler**.
-  * **L2 — Tier-2 Immutable Event Store (Lossless Source of Truth):** Append-only `episodic_logs` and before/after `memory_mutations` audit ledger with strict LIFO rollback (with **Tier-2 Immutable Event Log & Read-Only SQL/FTS5 Drill-Down**, **L1 -> L2 Provenance Lineage (`source_event_ids`)**, and **Closed-Loop Outcome-Calibrated Consolidation** tracked on the roadmap).
+  * **L2 — Tier-2 Immutable Event Store (Lossless Source of Truth):** Append-only `episodic_logs`, FTS5 `episodic_logs_fts`, and before/after `memory_mutations` audit ledger with strict lossless LIFO rollback, guarded **L2 Event-Log Drill-Down (`query_event_log` under `PRAGMA query_only = ON` + `EXPLAIN QUERY PLAN` table allowlist)**, **indexed L0/L1 → L2 Provenance Lineage (`source_event_ids` on `memories` and `decisions`, rendered in `<ledger_context>`)**, and **Closed-Loop Outcome-Calibrated Consolidation** (`outcome_failure_audit` staging + conservative verified-outcome confidence calibration).
 * **Active Memory Governance:** Immutable ADRs with superseding chains, semantic contradiction detection & triage (`list | audit | keep | supersede | merge | dismiss`), task outcome & failed-attempt tracking, evidence-backed confidence validation, before/after mutation diffs with strict LIFO rollback, and automated nocturnal consolidation (`DurableObject.alarm()`).
 * **5-Minute Minimal Footprint:** Requires only Workers, Durable Objects (SQLite), Vectorize, and Workers AI by default. Cloudflare Queues (`LEDGER_QUEUE`) are strictly opt-in with automatic synchronous fallback when unbound.
 
@@ -67,24 +67,25 @@ flowchart LR
 
 ---
 
-## 12-Tool MCP Surface
+## 13-Tool MCP Surface
 
-All 12 tools are registered in **strict alphabetical order** for deterministic JSON Schema serialization and downstream KV-cache prefix alignment:
+All 13 tools are registered in **strict alphabetical order** for deterministic JSON Schema serialization and downstream KV-cache prefix alignment:
 
 | # | Tool | Purpose |
 | :-: | :--- | :--- |
-| 1 | `bulk_remember` | Sequential batch ingest (up to 100 items/call) with vector indexing and KG triples |
+| 1 | `bulk_remember` | Sequential batch ingest (up to 100 items/call) with vector indexing, L2 provenance IDs, and KG triples |
 | 2 | `forget_memory` | Reversible `soft_retire` or permanent `hard_delete` with protected-entity edge guards and audit log |
 | 3 | `get_ledger_health` | Table counts, namespace stats, observed clients, active LLM provider, queue status, and consolidation alarm |
 | 4 | `get_overnight_diff` | Morning session hydration: before/after mutation diffs, consolidation digests, active ADRs, and pending conflicts |
-| 5 | `hybrid_recall` | Token-budgeted hybrid FTS5 + Vectorize + KG + RRF + reranked `<ledger_context>` with optional `explain` |
-| 6 | `log_decision` | Immutable Architectural Decision Records (ADRs) with atomic `supersedes` chaining |
-| 7 | `log_episodic_event` | Session milestone buffer feeding the nocturnal `alarm()` sleep cycle |
-| 8 | `record_outcome` | Structured task outcome & failed-attempt ledger linked to cited memory IDs |
-| 9 | `remember_fact` | Semantic/procedural fact upsert with declarative namespace routing, Vectorize sync, and KG triples |
-| 10 | `resolve_conflict` | List, audit, or triage semantic contradictions (`list`, `audit`, `keep`, `supersede`, `merge`, `dismiss`) |
-| 11 | `search_graph` | 1 to 2-hop Knowledge Graph neighborhood lookup with relation and namespace filters |
-| 12 | `validate_memory` | Evidence-backed confirmation, monotone weakening, or invalidation (with optional auto-retire) |
+| 5 | `hybrid_recall` | Token-budgeted hybrid FTS5 + Vectorize + KG + RRF + reranked `<ledger_context>` with L2 provenance & optional `explain` |
+| 6 | `log_decision` | Immutable Architectural Decision Records (ADRs) with atomic `supersedes` chaining and L2 `sourceEventIds` |
+| 7 | `log_episodic_event` | Session milestone buffer feeding `episodic_logs_fts` and the nocturnal `alarm()` sleep cycle |
+| 8 | `query_event_log` | Read-only L2 Tier-2 Event Store drill-down (`describe`, FTS5 `search`, `window` ±radius, guarded `sql`) |
+| 9 | `record_outcome` | Structured task outcome & failed-attempt ledger with conservative verified confidence calibration and closed-loop `outcome_failure_audit` staging |
+| 10 | `remember_fact` | Semantic/procedural fact upsert with declarative namespace routing, L2 `sourceEventIds`, Vectorize sync, and KG triples |
+| 11 | `resolve_conflict` | List, audit, or triage semantic contradictions & failure audits (`list`, `audit`, `keep`, `supersede`, `merge`, `dismiss`) |
+| 12 | `search_graph` | 1 to 2-hop Knowledge Graph neighborhood lookup with relation and namespace filters |
+| 13 | `validate_memory` | Evidence-backed confirmation, monotone weakening, or invalidation (with optional auto-retire) |
 
 ---
 
@@ -93,8 +94,8 @@ All 12 tools are registered in **strict alphabetical order** for deterministic J
 * **Fail-Closed Auth:** `POST /mcp` requires a configured `MCP_BEARER_TOKEN` verified via constant-time SHA-256 digest comparison (`503` if unset/blank, `401` on missing/invalid token, `405` on non-`POST`, `413` above `2 MiB`).
 * **HTTP Security Headers:** Every response (`/health`, `/mcp`, and error routes) includes `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'`, and `Referrer-Policy: no-referrer`.
 * **Minimal Public Liveness:** Unauthenticated `GET /health` returns `{ ok, status, version }` with zero DO queries or internal data exposure; Bearer-authenticated `GET /health` returns full `LedgerHealthResult`.
-* **Safe Regex & Content Policy Guard:** Static ReDoS validator (rejecting nested quantifiers, quantified alternations, overlapping unbounded quantifiers, and backreferences), cached `CONTENT_DENYLIST_B64` patterns with 64 KB per-field scan cap and redacted MCP client errors, plus `https://` enforcement on `LLM_API_BASE` (with explicit `ALLOW_INSECURE_LLM_BASE=true` opt-out for local HTTP endpoints) and 30s `AbortSignal.timeout`.
-* **Governance & Async Resilience:** Strict LIFO `rollbackMutation` (with automatic `episodic_logs` re-pending on `CONSOLIDATE` rollback and irreversible `hard_delete` protection), idempotent at-least-once `LEDGER_QUEUE` job claiming with automatic sync fallback, stale-vector eviction on embedding failures, and content-policy quarantine during consolidation to prevent head-of-line stalling.
+* **Safe Regex, L2 SQL & Content Policy Guard:** Static ReDoS validator (rejecting nested quantifiers, quantified alternations, overlapping/sibling unbounded quantifiers, and backreferences), cached `CONTENT_DENYLIST_B64` patterns with full-payload overlapping 64 KB chunked scanning and redacted MCP client errors, guarded `query_event_log` SQL mode (`PRAGMA query_only = ON`, `EXPLAIN QUERY PLAN` L2 table allowlist, no comma-joins/quoted tables, `<= 1` JOIN, 128 KB byte cap), plus `https://` enforcement on `LLM_API_BASE` (with explicit `ALLOW_INSECURE_LLM_BASE=true` opt-out for local HTTP endpoints) and 30s `AbortSignal.timeout`.
+* **Governance, Platform Limits & Async Resilience:** Strict lossless LIFO `rollbackMutation` (restoring `namespace`, `memory_type`, `metadata_json`, `source_uri`, `source_event_ids_json`, and re-pending `episodic_logs` on `CONSOLIDATE` rollback), single-flight consolidation with transactional `consolidated = 0` claiming, Cloudflare Vectorize `topK <= 50` (`returnMetadata: "none"`) and DO SQLite `json_each` hydration (3 bound parameters), idempotent at-least-once `LEDGER_QUEUE` job claiming with automatic sync fallback, stale-vector eviction on embedding failures, and content-policy quarantine during consolidation to prevent head-of-line stalling.
 
 ---
 
@@ -178,17 +179,18 @@ src/
 ├── schema.ts                 # 12-table DO SQLite DDL + FTS5 triggers + weighted BM25 & 1-2 hop KG SQL
 ├── types.ts                  # Shared Env, DTOs, LlmProvider, and LedgerServiceContract interfaces
 ├── llm-provider.ts           # Pluggable LLM adapter (workers_ai default | openai_compatible | anthropic)
-├── denylist.ts               # Cached opt-in CONTENT_DENYLIST_B64 guard (64 KB cap, redacted client errors)
+├── denylist.ts               # Cached opt-in CONTENT_DENYLIST_B64 guard (overlapping 64 KB chunk scan, redacted errors)
 ├── version.ts                # Semantic version & MCP server identity ("lemon-ledger-mcp")
 ├── mcp/
-│   └── tools.ts              # All 12 MCP tools registered alphabetically with strict Zod v4 schemas
+│   └── tools.ts              # All 13 MCP tools registered alphabetically with strict Zod v4 schemas
 └── core/
-    ├── storage.ts            # Memory CRUD, Vectorize sync + stale-vector eviction, soft/hard delete
+    ├── event-log.ts          # L2 Tier-2 Event Store drill-down (describe/search/window/guarded sql) & provenance helpers
+    ├── storage.ts            # Memory CRUD, idempotent migrations, Vectorize sync + stale-vector eviction, soft/hard delete
     ├── retrieval.ts          # Safe FTS5 + weighted BM25 + Vectorize + RRF + bge-reranker-base + explain
     ├── graph.ts              # Temporal entities/edges, protected-entity guard, 1-2 hop expansion & search
-    ├── context-compiler.ts   # Token-budgeted U-shaped & descending <ledger_context> XML compiler
-    ├── governance.ts         # Immutable ADRs, contradiction triage, outcomes, validations, diffs & LIFO rollback
-    ├── consolidation.ts      # Nocturnal DurableObject.alarm() sleep cycle, PageRank, decay & policy quarantine
+    ├── context-compiler.ts   # Token-budgeted U-shaped & descending <ledger_context> XML compiler with L2 provenance
+    ├── governance.ts         # Immutable ADRs, contradiction triage, outcome calibration, validations, diffs & lossless LIFO rollback
+    ├── consolidation.ts      # Single-flight nocturnal alarm() sleep cycle, failure-audit sweep, PageRank, decay & quarantine
     └── jobs.ts               # Idempotent async_jobs runner (reindex_memories, text_replace_cross_layer) + sync fallback
 ```
 
@@ -198,11 +200,11 @@ src/
 
 - [x] **Phase 0 — Bootstrap:** Brand (`Lemon Ledger`), domain (`lemonledger.dev`), dual `Apache-2.0 / MIT` license, and clean-room repository initialization
 - [x] **Phase 1 — `v0.1.0` Core Cognitive Engine & Live Edge Deployment:** `LemonLedgerDO`, 12-table DO SQLite + FTS5 + Vectorize `bge-m3` + 1–2 hop KG + RRF + Cross-Encoder Reranker + `<ledger_context>`, all 12 MCP tools, contradiction triage, outcomes/validations, mutation diffs & LIFO rollback, nocturnal consolidation, pluggable LLM adapter, opt-in Queues with sync fallback, full security/integrity hardening, and live production deployment on `https://lemonledger.dev`
-- [ ] **Phase 1.1 — `v0.1.x` Launch Tooling & L2 Event-Log Drill-Down:** 1-command bootstrap (`scripts/init.mjs`), synthetic Node ESM golden eval benchmark (`eval/run_eval.mjs` with schema-drift transfer scenarios), **Tier-2 Immutable Event Log & Read-Only SQL/FTS5 Drill-Down** (`episodic_logs_fts`, `query_event_log` / `read_log_window`), **L0/L1 -> L2 Provenance Lineage (indexed `source_event_ids` on both `memories` and `decisions`)**, and **Closed-Loop Outcome-Calibrated Consolidation**
+- [x] **Phase 1.1 — `v0.1.x` L2 Event-Log Drill-Down, Provenance Lineage & Closed-Loop Consolidation:** **Tier-2 Immutable Event Log & Read-Only SQL/FTS5 Drill-Down** (`episodic_logs_fts`, `query_event_log` under `PRAGMA query_only = ON` + `EXPLAIN QUERY PLAN` table allowlist), **L0/L1 → L2 Provenance Lineage (indexed `source_event_ids` on both `memories` and `decisions`, rendered in `<ledger_context>`)**, **Closed-Loop Outcome-Calibrated Consolidation** (`outcome_failure_audit` staging, conservative verified-outcome confidence calibration, nocturnal failure sweep), lossless `UPDATE` LIFO rollback, full-payload chunked denylist scanning, and Cloudflare DO/Vectorize platform-limit hardening
 - [ ] **Phase 2 — `v0.2` Cognitive Dashboard Module:** Modular 4-tab Cognitive Dashboard (`src/modules/dashboard/`) with system-aware **Swiss Light & Dark Mode**, collapsible Top-2 Connected Surfaces / Top-3 Storage Engine folds, **Tab 2** Tier-2 L2 Event-Log Drill-Down positioned above the L2/epistemic-filtered Memory Explorer (with frame-wrapped `ID:`/`URI:` cards & inline modal governance), **Tab 3** `localStorage`-persisted `memory_conflicts` filtering, **Tab 4** Direct Namespace Classification Override & Persistence, and dynamic client discovery
 - [ ] **Phase 3 — `v0.3` OAuth 2.1 / OIDC Connector Module:** Opt-in OAuth 2.1 + PKCE, CORS/Origin allowlist, and generic OIDC authentication module (`src/modules/oauth/`) with multi-client redirect presets
 - [ ] **Phase 4 — `v0.4` Hybrid Cloud-to-LAN Federation Module:** Opt-in Tier-2 archive federation (`src/modules/federation/`) and generic local Markdown / vector sync template
-- **Planned Commercial Add-Ons:** **Backup / DR / BCDR** (`R2` off-site snapshots, PITR bookmarks, cross-region recovery) for all client tiers, and **Enterprise Multi-Tenant SaaS** (`instanceId`-routed multi-DO workspace sharding on commercial request)
+- **Planned Commercial Add-Ons:** **Backup / DR / BCDR** (`R2` off-site snapshots, point-in-time recovery bookmarks, cross-region recovery) for all client tiers, and **Enterprise Multi-Tenant SaaS** (`instanceId`-routed multi-DO workspace sharding on commercial request)
 
 ---
 
