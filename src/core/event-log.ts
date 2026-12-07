@@ -23,6 +23,7 @@ const MAX_SQL_LENGTH = 4000;
 const MAX_SQL_JOINS = 1;
 const MAX_SQL_RESULT_BYTES = 131_072;
 const MAX_SQL_CELL_CHARS = 16_384;
+const UTF8_ENCODER = new TextEncoder();
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
 const DEFAULT_WINDOW_RADIUS = 5;
@@ -484,7 +485,7 @@ export async function queryEventLog(
         out[k] = v;
       }
     }
-    const rowBytes = JSON.stringify(out).length;
+    const rowBytes = UTF8_ENCODER.encode(JSON.stringify(out)).byteLength;
     if (accumulatedBytes + rowBytes > MAX_SQL_RESULT_BYTES) {
       if (rows.length === 0) {
         throw new Error(

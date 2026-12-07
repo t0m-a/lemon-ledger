@@ -7,10 +7,18 @@
 import { DurableObject } from "cloudflare:workers";
 import { loadLedgerConfig, type CompiledLedgerConfig } from "./config";
 import { logEpisodicEvent, runConsolidation } from "./core/consolidation";
+import {
+  getDashboardSnapshot,
+  getMemoryDetail,
+  purgeEpisodicLogs,
+  reassignNamespace,
+  searchMemoriesPaginated
+} from "./core/dashboard-ops";
 import { queryEventLog } from "./core/event-log";
 import {
   auditContradictions,
   getConflicts,
+  getOutcomes,
   getOvernightDiff,
   logDecision,
   recordOutcome,
@@ -40,10 +48,13 @@ import type {
   BulkRememberResult,
   ConsolidationResult,
   ConsolidationRunRow,
+  DashboardSnapshotResult,
   Env,
   ForgetMemoryParams,
   ForgetMemoryResult,
   GetConflictsParams,
+  GetMemoryDetailResult,
+  GetOutcomesParams,
   HybridRecallParams,
   HybridRecallResult,
   LedgerHealthResult,
@@ -57,8 +68,12 @@ import type {
   OutcomeRow,
   OvernightDiffParams,
   OvernightDiffResult,
+  PurgeEpisodicLogsParams,
+  PurgeEpisodicLogsResult,
   QueryEventLogParams,
   QueryEventLogResult,
+  ReassignNamespaceParams,
+  ReassignNamespaceResult,
   RecordOutcomeParams,
   ReindexMemoriesParams,
   RememberFactParams,
@@ -70,6 +85,8 @@ import type {
   RollbackMutationResult,
   SearchGraphParams,
   SearchGraphResult,
+  SearchMemoriesPaginatedParams,
+  SearchMemoriesPaginatedResult,
   ValidateMemoryParams,
   ValidateMemoryResult
 } from "./types";
@@ -272,6 +289,10 @@ export class LemonLedgerDO extends DurableObject<Env> implements LedgerServiceCo
     return recordOutcome(this.getCoreContext(), params);
   }
 
+  async getOutcomes(params?: GetOutcomesParams): Promise<OutcomeRow[]> {
+    return getOutcomes(this.getCoreContext(), params);
+  }
+
   async rememberFact(params: RememberFactParams): Promise<RememberFactResult> {
     return rememberFact(this.getCoreContext(), params);
   }
@@ -324,6 +345,29 @@ export class LemonLedgerDO extends DurableObject<Env> implements LedgerServiceCo
 
   async processQueuedJob(message: AsyncJobQueueMessage): Promise<AsyncJobRow> {
     return processQueuedJob(this.getCoreContext(), message);
+  }
+
+  async getDashboardSnapshot(): Promise<DashboardSnapshotResult> {
+    const health = await this.getLedgerHealth();
+    return getDashboardSnapshot(this.getCoreContext(), health);
+  }
+
+  async getMemoryDetail(memoryId: string): Promise<GetMemoryDetailResult | null> {
+    return getMemoryDetail(this.getCoreContext(), memoryId);
+  }
+
+  async searchMemoriesPaginated(
+    params?: SearchMemoriesPaginatedParams
+  ): Promise<SearchMemoriesPaginatedResult> {
+    return searchMemoriesPaginated(this.getCoreContext(), params);
+  }
+
+  async reassignNamespace(params: ReassignNamespaceParams): Promise<ReassignNamespaceResult> {
+    return reassignNamespace(this.getCoreContext(), params);
+  }
+
+  async purgeEpisodicLogs(params?: PurgeEpisodicLogsParams): Promise<PurgeEpisodicLogsResult> {
+    return purgeEpisodicLogs(this.getCoreContext(), params);
   }
 
   override async alarm(_alarmInfo?: AlarmInvocationInfo): Promise<void> {

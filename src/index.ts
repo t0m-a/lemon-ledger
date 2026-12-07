@@ -1,10 +1,10 @@
 /**
- * Cloudflare Worker entrypoint for Lemon Ledger v0.1.
+ * Cloudflare Worker entrypoint for Lemon Ledger v0.2.
  * Exposes Streamable HTTP MCP transport on POST /mcp, ledger health on GET /health,
- * and an optional Cloudflare Queues batch consumer for async maintenance jobs.
+ * the modular 4-tab Cognitive Dashboard on GET /dashboard, GET /mcp?ui=1, GET /favicon.ico,
+ * and POST /mcp?noc=<action>, plus an optional Cloudflare Queues batch consumer.
  *
- * Reserved extension hooks for upcoming releases (not implemented in v0.1):
- * - [v0.2] Cognitive Dashboard module (`src/modules/dashboard/`)
+ * Reserved extension hooks for upcoming releases:
  * - [v0.3] Opt-in OAuth 2.1 / OIDC connector (`src/modules/oauth/`)
  * - [v0.4] Opt-in Hybrid Cloud-to-LAN Federation module (`src/modules/federation/`)
  */
@@ -12,6 +12,11 @@
 import { McpServer, WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/server";
 import { loadLedgerConfig, resolveClientId } from "./config";
 import { registerLedgerTools } from "./mcp/tools";
+import {
+  handleDashboardActionRequest,
+  handleDashboardUiRequest,
+  handleFaviconRequest
+} from "./modules/dashboard";
 import type { AsyncJobQueueMessage, Env, LedgerServiceContract } from "./types";
 import { LEDGER_SERVER_NAME, LEDGER_VERSION } from "./version";
 
@@ -241,15 +246,37 @@ export default {
     const url = new URL(request.url);
     const { pathname } = url;
 
+    if (pathname === "/favicon.ico") {
+      return handleFaviconRequest();
+    }
+
+    if (pathname === "/dashboard") {
+      return handleDashboardUiRequest(request, env);
+    }
+
     if (pathname === "/health") {
       return withSecurityHeaders(await handleHealthRequest(request, env));
     }
 
     if (pathname === "/mcp") {
+      if (request.method === "GET" && url.searchParams.get("ui") === "1") {
+        return handleDashboardUiRequest(request, env);
+      }
+      const nocAction = url.searchParams.get("noc")?.trim();
+      if (nocAction) {
+        return withSecurityHeaders(
+          await handleDashboardActionRequest(
+            request,
+            env,
+            getLedgerStub(env),
+            authorizeBearerRequest,
+            nocAction
+          )
+        );
+      }
       return withSecurityHeaders(await handleMcpRequest(request, env));
     }
 
-    // [v0.2] Extension hook: Cognitive Dashboard routes (`src/modules/dashboard/`).
     // [v0.3] Extension hook: OAuth 2.1 / OIDC discovery & token routes (`src/modules/oauth/`).
     // [v0.4] Extension hook: Hybrid Cloud-to-LAN Federation routes (`src/modules/federation/`).
 

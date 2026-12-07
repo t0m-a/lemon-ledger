@@ -1,7 +1,7 @@
 /**
- * Shared TypeScript contracts for Lemon Ledger v0.1.
- * Wave 1 modules (src/core/*, src/mcp/*, src/llm-provider.ts, src/ledger-do.ts)
- * implement against these frozen interfaces so parallel tracks integrate cleanly.
+ * Shared TypeScript contracts for Lemon Ledger v0.2.
+ * Covers core cognitive engine (src/core/*, src/mcp/*, src/ledger-do.ts)
+ * and the modular 4-tab Cognitive Dashboard (src/modules/dashboard/*).
  */
 
 export type LlmProviderName = "workers_ai" | "openai_compatible" | "anthropic";
@@ -665,8 +665,186 @@ export interface LlmProvider {
   chat(options: LlmChatOptions): Promise<LlmChatResult>;
 }
 
+export interface DashboardClientSurface {
+  clientId: string;
+  totalEvents: number;
+  mutationsCount: number;
+  episodicCount: number;
+  outcomesCount: number;
+  validationsCount: number;
+  lastSeenAt: number;
+}
+
+export interface DashboardStorageEngine {
+  id: string;
+  name: string;
+  engine: string;
+  status: "active" | "optional_unbound" | "idle";
+  count: number;
+  detail: string;
+  lastActivityAt: number;
+}
+
+export interface NamespaceTypeMatrixRow {
+  namespace: string;
+  semantic: number;
+  procedural: number;
+  episodic_summary: number;
+  total: number;
+}
+
+export interface DashboardGraphNode {
+  entity_id: string;
+  canonical_name: string;
+  entity_type: string;
+  namespace: string;
+  pagerank_score: number;
+}
+
+export interface DashboardSnapshotResult {
+  health: LedgerHealthResult;
+  configuredNamespaces: string[];
+  defaultNamespace: string;
+  clientSurfaces: DashboardClientSurface[];
+  storageEngines: DashboardStorageEngine[];
+  namespaceTypeMatrix: NamespaceTypeMatrixRow[];
+  typeCounts: {
+    semantic: number;
+    procedural: number;
+    episodic_summary: number;
+    retired: number;
+  };
+  recentDecisions: ActiveDecisionRow[];
+  recentEpisodicLogs: EpisodicLogRow[];
+  recentConsolidationRuns: ConsolidationRunRow[];
+  recentMutations: MutationAuditRow[];
+  recentOutcomes: OutcomeRow[];
+  conflicts: MemoryConflictRow[];
+  conflictCounts: {
+    pending: number;
+    resolved: number;
+    total: number;
+  };
+  graph: {
+    nodes: DashboardGraphNode[];
+    edges: GraphNeighborhoodRow[];
+  };
+  asyncJobs: AsyncJobRow[];
+  l2Stats: {
+    totalEvents: number;
+    pendingEvents: number;
+    consolidatedEvents: number;
+    quarantinedEvents: number;
+    ftsSyncedEvents: number;
+  };
+}
+
+export type MemoryExplorerSortBy =
+  | "updated_desc"
+  | "importance_desc"
+  | "confidence_desc"
+  | "confidence_asc"
+  | "validated_desc"
+  | "invalidated_desc"
+  | "access_desc";
+
+export interface SearchMemoriesPaginatedParams {
+  query?: string;
+  namespace?: string;
+  memoryType?: string;
+  idPrefix?: string;
+  sourceUriContains?: string;
+  sourceEventId?: number;
+  hasSourceEvents?: "all" | "with_l2" | "without_l2";
+  validationState?: "all" | "validated" | "invalidated" | "unvalidated" | "failure_flagged";
+  includeRetired?: boolean;
+  sortBy?: MemoryExplorerSortBy | string;
+  offset?: number;
+  limit?: number;
+}
+
+export interface DashboardMemoryListItem extends MemoryRecord {
+  sourceEventIds: number[];
+  pendingConflictsCount: number;
+  failureAuditCount: number;
+}
+
+export interface SearchMemoriesPaginatedResult {
+  items: DashboardMemoryListItem[];
+  total: number;
+  offset: number;
+  limit: number;
+  hasMore: boolean;
+}
+
+export interface GetMemoryDetailResult {
+  memory: MemoryRecord;
+  sourceEventIds: number[];
+  linkedEvents: EpisodicLogRow[];
+  linkedConflicts: MemoryConflictRow[];
+  validations: MemoryValidationRow[];
+  linkedEdges: GraphNeighborhoodRow[];
+}
+
+export interface ReassignNamespaceParams {
+  memoryIds?: string[];
+  sourceEventIds?: number[];
+  decisionIds?: string[];
+  targetNamespace: string;
+  dryRun?: boolean;
+  reindexVectors?: boolean;
+  updateEdges?: boolean;
+  allowProtected?: boolean;
+  clientId?: string;
+}
+
+export interface ReassignNamespaceSample {
+  kind: "memory" | "decision";
+  id: string;
+  from: string;
+  to: string;
+  memoryType?: string;
+  title: string;
+  sourceEventIds: number[];
+}
+
+export interface ReassignNamespaceResult {
+  ok: boolean;
+  dryRun: boolean;
+  targetNamespace: string;
+  error?: string;
+  matchedMemories: number;
+  matchedDecisions: number;
+  alreadyInTargetCount: number;
+  skippedProtected: string[];
+  updatedMemories: number;
+  updatedDecisions: number;
+  updatedEdges: number;
+  updatedConflicts: number;
+  ftsRebuilt: boolean;
+  vectorsUpdated: number;
+  vectorSyncFailed: number;
+  warnings: string[];
+  mutationIds: number[];
+  movedMemoryIds: string[];
+  movedDecisionIds: string[];
+  samples: ReassignNamespaceSample[];
+}
+
+export interface PurgeEpisodicLogsParams {
+  olderThanHours?: number;
+  onlyConsolidated?: boolean;
+  limit?: number;
+}
+
+export interface PurgeEpisodicLogsResult {
+  deletedCount: number;
+  remainingPending: number;
+  remainingTotal: number;
+}
+
 /**
- * Core Durable Object RPC contract matching all 12 MCP tools plus maintenance ops.
+ * Core Durable Object RPC contract matching all 13 MCP tools plus dashboard & maintenance ops.
  */
 export interface LedgerServiceContract {
   bulkRemember(params: BulkRememberParams): Promise<BulkRememberResult>;
@@ -678,10 +856,11 @@ export interface LedgerServiceContract {
   logEpisodicEvent(params: LogEpisodicEventParams): Promise<LogEpisodicEventResult>;
   queryEventLog(params: QueryEventLogParams): Promise<QueryEventLogResult>;
   recordOutcome(params: RecordOutcomeParams): Promise<OutcomeRow>;
+  getOutcomes(params?: GetOutcomesParams): Promise<OutcomeRow[]>;
   rememberFact(params: RememberFactParams): Promise<RememberFactResult>;
   resolveConflict(params: ResolveConflictParams): Promise<ResolveConflictResult>;
-  getConflicts?(params?: GetConflictsParams): Promise<MemoryConflictRow[]>;
-  auditContradictions?(
+  getConflicts(params?: GetConflictsParams): Promise<MemoryConflictRow[]>;
+  auditContradictions(
     params?: AuditContradictionsParams
   ): Promise<{ conflictsDetected: number; conflicts: MemoryConflictRow[] }>;
   searchGraph(params?: SearchGraphParams): Promise<SearchGraphResult>;
@@ -693,4 +872,11 @@ export interface LedgerServiceContract {
     payload: ReindexMemoriesParams | ReplaceTextAcrossLayersParams
   ): Promise<{ jobId: string; mode: "queued" | "sync"; status: AsyncJobStatus }>;
   processQueuedJob(message: AsyncJobQueueMessage): Promise<AsyncJobRow>;
+  getDashboardSnapshot(): Promise<DashboardSnapshotResult>;
+  getMemoryDetail(memoryId: string): Promise<GetMemoryDetailResult | null>;
+  searchMemoriesPaginated(
+    params?: SearchMemoriesPaginatedParams
+  ): Promise<SearchMemoriesPaginatedResult>;
+  reassignNamespace(params: ReassignNamespaceParams): Promise<ReassignNamespaceResult>;
+  purgeEpisodicLogs(params?: PurgeEpisodicLogsParams): Promise<PurgeEpisodicLogsResult>;
 }

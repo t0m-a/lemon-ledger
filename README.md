@@ -4,8 +4,8 @@
 
 **Model-agnostic persistent memory and active context ledger for AI coding agents on Cloudflare Edge.**
 
-[![Release](https://img.shields.io/badge/release-v0.1.0-f5c518?style=flat-square&logo=github)](https://github.com/t0m-a/lemon-ledger/releases/tag/v0.1.0)
-[![Phase](https://img.shields.io/badge/phase-v0.1.x%20L0%2FL1%2FL2%20Live-2ea44f?style=flat-square)](https://lemonledger.dev/health)
+[![Release](https://img.shields.io/badge/release-v0.2.0-f5c518?style=flat-square&logo=github)](https://github.com/t0m-a/lemon-ledger/releases/tag/v0.2.0)
+[![Phase](https://img.shields.io/badge/phase-v0.2.0%20Cognitive%20Dashboard%20Live-2ea44f?style=flat-square)](https://lemonledger.dev/health)
 [![License](https://img.shields.io/badge/license-Apache--2.0%20%2F%20MIT-blue?style=flat-square)](./LICENSE-APACHE)
 [![MCP](https://img.shields.io/badge/protocol-MCP%20Streamable%20HTTP-6f42c1?style=flat-square)](https://modelcontextprotocol.io)
 
@@ -183,7 +183,15 @@ src/
 ├── version.ts                # Semantic version & MCP server identity ("lemon-ledger-mcp")
 ├── mcp/
 │   └── tools.ts              # All 13 MCP tools registered alphabetically with strict Zod v4 schemas
+├── modules/
+│   └── dashboard/            # [v0.2] 4-tab Cognitive Dashboard (/dashboard, /mcp?ui=1, /mcp?noc=<action>)
+│       ├── index.ts          # Barrel exports
+│       ├── routes.ts         # WAF-safe AJAX multiplexer (19 actions), HTML shell & SVG favicon handlers
+│       ├── template.ts       # 4-tab HTML shell + native <dialog> inspection modal + FOUC guard
+│       ├── styles.ts         # System-aware Swiss Light & Dark Mode (light-dark() + @supports fallback)
+│       └── client-script.ts  # XSS-safe UI controller, Top-2/Top-3 folds, KG canvas, L2 & Tab 4 reassignment
 └── core/
+    ├── dashboard-ops.ts      # Dashboard snapshot, L2-filtered paginated explorer, atomic namespace reassignment
     ├── event-log.ts          # L2 Tier-2 Event Store drill-down (describe/search/window/guarded sql) & provenance helpers
     ├── storage.ts            # Memory CRUD, idempotent migrations, Vectorize sync + stale-vector eviction, soft/hard delete
     ├── retrieval.ts          # Safe FTS5 + weighted BM25 + Vectorize + RRF + bge-reranker-base + explain
@@ -201,7 +209,7 @@ src/
 - [x] **Phase 0 — Bootstrap:** Brand (`Lemon Ledger`), domain (`lemonledger.dev`), dual `Apache-2.0 / MIT` license, and clean-room repository initialization
 - [x] **Phase 1 — `v0.1.0` Core Cognitive Engine & Live Edge Deployment:** `LemonLedgerDO`, 12-table DO SQLite + FTS5 + Vectorize `bge-m3` + 1–2 hop KG + RRF + Cross-Encoder Reranker + `<ledger_context>`, all 12 MCP tools, contradiction triage, outcomes/validations, mutation diffs & LIFO rollback, nocturnal consolidation, pluggable LLM adapter, opt-in Queues with sync fallback, full security/integrity hardening, and live production deployment on `https://lemonledger.dev`
 - [x] **Phase 1.1 — `v0.1.x` L2 Event-Log Drill-Down, Provenance Lineage & Closed-Loop Consolidation:** **Tier-2 Immutable Event Log & Read-Only SQL/FTS5 Drill-Down** (`episodic_logs_fts`, `query_event_log` under `PRAGMA query_only = ON` + `EXPLAIN QUERY PLAN` table allowlist), **L0/L1 → L2 Provenance Lineage (indexed `source_event_ids` on both `memories` and `decisions`, rendered in `<ledger_context>`)**, **Closed-Loop Outcome-Calibrated Consolidation** (`outcome_failure_audit` staging, conservative verified-outcome confidence calibration, nocturnal failure sweep), lossless `UPDATE` LIFO rollback, full-payload chunked denylist scanning, and Cloudflare DO/Vectorize platform-limit hardening
-- [ ] **Phase 2 — `v0.2` Cognitive Dashboard Module:** Modular 4-tab Cognitive Dashboard (`src/modules/dashboard/`) with system-aware **Swiss Light & Dark Mode**, collapsible Top-2 Connected Surfaces / Top-3 Storage Engine folds, **Tab 2** Tier-2 L2 Event-Log Drill-Down positioned above the L2/epistemic-filtered Memory Explorer (with frame-wrapped `ID:`/`URI:` cards & inline modal governance), **Tab 3** `localStorage`-persisted `memory_conflicts` filtering, **Tab 4** Direct Namespace Classification Override & Persistence, and dynamic client discovery
+- [x] **Phase 2 — `v0.2.0` Cognitive Dashboard Module:** Modular 4-tab Cognitive Dashboard (`src/modules/dashboard/`, served at `GET /dashboard`, `GET /mcp?ui=1`, and WAF-safe `POST /mcp?noc=<action>`) with system-aware **Swiss Light & Dark Mode**, collapsible Top-2 Connected Surfaces / Top-3 Storage Engine folds, **Tab 2** Tier-2 L2 Event-Log Drill-Down positioned above the L2/epistemic-filtered Memory Explorer (with frame-wrapped `ID:`/`URI:` cards & native `<dialog>` inline governance), **Tab 3** `localStorage`-persisted `memory_conflicts` filtering, **Tab 4** Direct Namespace Classification Override & Persistence (atomic SQLite/FTS5/Vectorize + LIFO rollback), and dynamic client discovery
 - [ ] **Phase 3 — `v0.3` OAuth 2.1 / OIDC Connector Module:** Opt-in OAuth 2.1 + PKCE, CORS/Origin allowlist, and generic OIDC authentication module (`src/modules/oauth/`) with multi-client redirect presets
 - [ ] **Phase 4 — `v0.4` Hybrid Cloud-to-LAN Federation Module:** Opt-in Tier-2 archive federation (`src/modules/federation/`) and generic local Markdown / vector sync template
 - **Planned Commercial Add-Ons:** **Backup / DR / BCDR** (`R2` off-site snapshots, point-in-time recovery bookmarks, cross-region recovery) for all client tiers, and **Enterprise Multi-Tenant SaaS** (`instanceId`-routed multi-DO workspace sharding on commercial request)

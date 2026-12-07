@@ -2234,6 +2234,46 @@ export async function rollbackMutation(
           now,
           mutation.memory_id
         );
+
+        // Cascade namespace restoration to linked active KG edges, doc/file/symbol entities, and pending conflicts
+        if (existing.namespace !== restoredNamespace) {
+          const movedEdges = ctx.sql
+            .exec<{ edge_id: string; source_entity: string }>(
+              `SELECT edge_id, source_entity
+               FROM edges
+               WHERE evidence_memory_id = ? AND valid_until IS NULL AND namespace = ?`,
+              mutation.memory_id,
+              existing.namespace
+            )
+            .toArray();
+          for (const e of movedEdges) {
+            ctx.sql.exec(
+              "UPDATE edges SET namespace = ? WHERE edge_id = ?",
+              restoredNamespace,
+              e.edge_id
+            );
+            if (/^(doc|file|symbol):/i.test(e.source_entity)) {
+              ctx.sql.exec(
+                "UPDATE entities SET namespace = ? WHERE entity_id = ? AND namespace = ?",
+                restoredNamespace,
+                e.source_entity,
+                existing.namespace
+              );
+            }
+          }
+
+          ctx.sql.exec(
+            `UPDATE memory_conflicts
+             SET namespace = ?
+             WHERE (existing_memory_id = ? OR new_memory_id = ?)
+               AND status = 'pending'
+               AND namespace = ?`,
+            restoredNamespace,
+            mutation.memory_id,
+            mutation.memory_id,
+            existing.namespace
+          );
+        }
       } else {
         ctx.sql.exec(
           `INSERT INTO memories (
