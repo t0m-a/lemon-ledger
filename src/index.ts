@@ -1,12 +1,10 @@
 /**
- * Cloudflare Worker entrypoint for Lemon Ledger v0.3.
+ * Cloudflare Worker entrypoint for Lemon Ledger v0.4.
  * Exposes Streamable HTTP MCP transport on POST /mcp, ledger health on GET /health,
  * the modular 4-tab Cognitive Dashboard on GET /dashboard, GET /mcp?ui=1, GET /favicon.ico,
  * and POST /mcp?noc=<action>, the opt-in OAuth 2.1 / OIDC connector module
- * (src/modules/oauth/), plus an optional Cloudflare Queues batch consumer.
- *
- * Reserved extension hooks for upcoming releases:
- * - [v0.4] Opt-in Hybrid Cloud-to-LAN Federation module (`src/modules/federation/`)
+ * (src/modules/oauth/), the opt-in Hybrid Cloud-to-LAN Federation module
+ * (src/modules/federation/), plus an optional Cloudflare Queues batch consumer.
  */
 
 import { McpServer, WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/server";
@@ -17,6 +15,7 @@ import {
   handleDashboardUiRequest,
   handleFaviconRequest
 } from "./modules/dashboard";
+import { handleFederationRoute, isFederationEnabled } from "./modules/federation";
 import {
   authorizeRequest,
   handleCorsPreflight,
@@ -231,7 +230,18 @@ export default {
       return withSecurityHeaders(withCorsHeaders(mcpRes, request, oauthConfig));
     }
 
-    // [v0.4] Extension hook: Hybrid Cloud-to-LAN Federation routes (`src/modules/federation/`).
+    // Opt-in Hybrid Cloud-to-LAN Federation routes (zero DO stub work when unbound or non-federation path)
+    if (pathname.startsWith("/federation/") && isFederationEnabled(env)) {
+      const federationResponse = await handleFederationRoute(
+        request,
+        env,
+        getLedgerStub(env),
+        authorizePskOnly
+      );
+      if (federationResponse) {
+        return withSecurityHeaders(federationResponse);
+      }
+    }
 
     return withSecurityHeaders(
       Response.json(

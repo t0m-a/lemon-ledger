@@ -113,8 +113,9 @@ function renderMemoriesSection(memories: readonly RankedCandidate[]): string {
       Array.isArray(m.sourceEventIds) && m.sourceEventIds.length > 0
         ? ` source_events="${m.sourceEventIds.join(",")}"`
         : "";
+    const tierAttr = m.sourceTier === "archive" ? ` tier="archive"` : "";
     lines.push(
-      `    <memory id="${escapeXml(m.id)}" namespace="${escapeXml(m.namespace)}" type="${escapeXml(m.memoryType)}" score="${m.score.toFixed(6)}" importance="${m.importance.toFixed(2)}" confidence="${m.confidence.toFixed(2)}" updated_at="${m.updatedAt}"${provenanceAttr}>`
+      `    <memory id="${escapeXml(m.id)}" namespace="${escapeXml(m.namespace)}" type="${escapeXml(m.memoryType)}" score="${m.score.toFixed(6)}" importance="${m.importance.toFixed(2)}" confidence="${m.confidence.toFixed(2)}" updated_at="${m.updatedAt}"${provenanceAttr}${tierAttr}>`
     );
     lines.push(`      <title>${escapeXml(m.title)}</title>`);
     if (m.summary && m.summary.trim().length > 0) {

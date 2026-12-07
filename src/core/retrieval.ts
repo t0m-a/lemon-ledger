@@ -1,4 +1,9 @@
 import { normalizeNamespace, type CompiledLedgerConfig } from "../config";
+import {
+  fuseArchiveHits,
+  loadFederationConfig,
+  queryFederatedArchive
+} from "../modules/federation";
 import { LEXICAL_HYBRID_SQL } from "../schema";
 import type {
   ActiveDecisionRow,
@@ -35,10 +40,13 @@ interface InternalCandidate {
   confidence: number;
   accessCount: number;
   sourceEventIds: number[];
+  sourceTier?: "ledger" | "archive";
   updatedAt: number;
   lexicalRank: number | null;
   vectorRank: number | null;
   vectorScore: number | null;
+  archiveFtsRank?: number | null;
+  archiveVecRank?: number | null;
 }
 
 interface FusedCandidate extends InternalCandidate {
@@ -240,6 +248,9 @@ export async function retrieveHybridCandidates(
   vectorCount: number;
   reranked: boolean;
   graphTriples: GraphTriple[];
+  federated: boolean;
+  archiveFtsCount: number;
+  archiveVecCount: number;
 }> {
   const query = typeof params.query === "string" ? params.query : "";
   const namespace = normalizeNamespace(params.namespace, ctx.config);
@@ -293,16 +304,18 @@ export async function retrieveHybridCandidates(
   }
 
   let vectorCount = 0;
+  let primaryQueryVec: number[] | null = null;
+  const primaryEmbeddingModel = ctx.env.EMBEDDING_MODEL?.trim() || "@cf/baai/bge-m3";
   const trimmedQuery = query.trim();
   if (trimmedQuery && ctx.env.AI && ctx.env.VECTOR_INDEX) {
     try {
-      const embeddingModel = ctx.env.EMBEDDING_MODEL?.trim() || "@cf/baai/bge-m3";
-      const embedRes = await runAiBinding<{ data?: number[][] }>(ctx.env.AI, embeddingModel, {
+      const embedRes = await runAiBinding<{ data?: number[][] }>(ctx.env.AI, primaryEmbeddingModel, {
         text: [trimmedQuery]
       });
       const queryVec = embedRes?.data?.[0];
 
       if (Array.isArray(queryVec) && queryVec.length > 0) {
+        primaryQueryVec = queryVec;
         let rawMatches: Array<{ id: string; score: number }> = [];
 
         // Cloudflare Vectorize caps topK at 50 when returning metadata (100 with returnMetadata: "none").
@@ -406,6 +419,75 @@ export async function retrieveHybridCandidates(
     });
   }
 
+  // Opt-in Tier-2 Archive Federation (Channels 3 & 4: D1 FTS5 + secondary Vectorize)
+  let federated = false;
+  let archiveFtsCount = 0;
+  let archiveVecCount = 0;
+  const federationConfig = loadFederationConfig(ctx.env);
+  if (
+    federationConfig.enabled &&
+    (federationConfig.archiveDbEnabled || federationConfig.archiveVectorEnabled) &&
+    (ftsQuery || trimmedQuery)
+  ) {
+    const archiveRes = await queryFederatedArchive(ctx.env, {
+      query: trimmedQuery,
+      ftsQuery,
+      namespace,
+      primaryQueryVector: primaryQueryVec,
+      primaryEmbeddingModel
+    });
+    federated = archiveRes.queriedFts || archiveRes.queriedVec;
+    archiveFtsCount = archiveRes.ftsHits.length;
+    archiveVecCount = archiveRes.vecHits.length;
+
+    const archiveFused = fuseArchiveHits(archiveRes.ftsHits, archiveRes.vecHits, federationConfig);
+    const primaryIds = new Set(fused.map((item) => item.id));
+    for (const a of archiveFused) {
+      // F16: Prevent duplicate candidate/XML IDs if a DO memory already uses an `archive:` ID
+      if (primaryIds.has(a.id)) {
+        continue;
+      }
+      if (a.confidence < minConfidence) {
+        continue;
+      }
+      const recencyDecay = computeRecencyDecay(a.updatedAt, halfLifeDays, nowMs);
+      const accessBoost = 1.0;
+      const importanceBoost = 1 + 0.5 * clamp01(a.importance);
+      const confidenceMultiplier = clamp01(a.confidence);
+      const preRerankScore =
+        a.rrfScore * recencyDecay * accessBoost * importanceBoost * confidenceMultiplier;
+
+      fused.push({
+        id: a.id,
+        namespace: a.namespace,
+        memoryType: a.memoryType,
+        title: a.title,
+        content: a.content,
+        summary: a.summary,
+        sourceUri: a.sourceUri,
+        tokenCount: a.tokenCount,
+        importance: a.importance,
+        confidence: a.confidence,
+        accessCount: 0,
+        sourceEventIds: [],
+        sourceTier: "archive",
+        updatedAt: a.updatedAt,
+        lexicalRank: null,
+        vectorRank: null,
+        vectorScore: a.vectorScore,
+        archiveFtsRank: a.archiveFtsRank,
+        archiveVecRank: a.archiveVecRank,
+        rrfScore: a.rrfScore,
+        effectiveHalfLifeDays: halfLifeDays,
+        recencyDecay,
+        accessBoost,
+        importanceBoost,
+        confidenceMultiplier,
+        preRerankScore
+      });
+    }
+  }
+
   fused.sort((a, b) => {
     if (b.preRerankScore !== a.preRerankScore) {
       return b.preRerankScore - a.preRerankScore;
@@ -478,6 +560,7 @@ export async function retrieveHybridCandidates(
       confidence: c.confidence,
       accessCount: c.accessCount,
       ...(c.sourceEventIds.length > 0 ? { sourceEventIds: c.sourceEventIds } : {}),
+      ...(c.sourceTier === "archive" ? { sourceTier: "archive" as const } : {}),
       updatedAt: c.updatedAt,
       score: finalScore
     };
@@ -487,6 +570,8 @@ export async function retrieveHybridCandidates(
         lexicalRank: c.lexicalRank,
         vectorRank: c.vectorRank,
         vectorScore: c.vectorScore,
+        ...(c.archiveFtsRank !== undefined ? { archiveFtsRank: c.archiveFtsRank } : {}),
+        ...(c.archiveVecRank !== undefined ? { archiveVecRank: c.archiveVecRank } : {}),
         rrfScore: c.rrfScore,
         rerankScore,
         recencyDecay: c.recencyDecay,
@@ -516,7 +601,7 @@ export async function retrieveHybridCandidates(
   const topCandidates = ranked.slice(0, topK);
 
   if (!readOnly && topCandidates.length > 0) {
-    const ids = topCandidates.map((c) => c.id);
+    const ids = topCandidates.filter((c) => c.sourceTier !== "archive").map((c) => c.id);
     const BATCH_SIZE = 200;
     for (let i = 0; i < ids.length; i += BATCH_SIZE) {
       const batch = ids.slice(i, i + BATCH_SIZE);
@@ -536,7 +621,9 @@ export async function retrieveHybridCandidates(
   if (params.maxHops !== 0) {
     const effectiveHops: 1 | 2 = params.maxHops === 1 ? 1 : 2;
     const seedTerms = extractSeedTerms(query);
-    const seedMemoryIds = topCandidates.map((c) => c.id);
+    const seedMemoryIds = topCandidates
+      .filter((c) => c.sourceTier !== "archive")
+      .map((c) => c.id);
     if (seedTerms.length > 0 || seedMemoryIds.length > 0) {
       try {
         graphTriples = await expandGraphSubgraph(
@@ -558,7 +645,10 @@ export async function retrieveHybridCandidates(
     lexicalCount,
     vectorCount,
     reranked,
-    graphTriples
+    graphTriples,
+    federated,
+    archiveFtsCount,
+    archiveVecCount
   };
 }
 
@@ -575,8 +665,16 @@ export async function hybridRecall(
   const tokenBudget = Math.max(0, Math.trunc(rawTokenBudget));
   const packingOrder = params.packingOrder === "descending" ? "descending" : "u_shaped";
 
-  const { candidates, lexicalCount, vectorCount, reranked, graphTriples } =
-    await retrieveHybridCandidates(ctx, params);
+  const {
+    candidates,
+    lexicalCount,
+    vectorCount,
+    reranked,
+    graphTriples,
+    federated,
+    archiveFtsCount,
+    archiveVecCount
+  } = await retrieveHybridCandidates(ctx, params);
 
   let activeDecisions: ActiveDecisionRow[] = [];
   try {
@@ -635,7 +733,14 @@ export async function hybridRecall(
       vectorCount,
       reranked,
       packingOrder,
-      latencyMs: Math.max(0, Date.now() - startMs)
+      latencyMs: Math.max(0, Date.now() - startMs),
+      ...(federated
+        ? {
+            federated: true,
+            archiveFtsCount,
+            archiveVecCount
+          }
+        : { federated: false })
     }
   };
 }

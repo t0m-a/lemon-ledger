@@ -6,6 +6,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { loadLedgerConfig, type CompiledLedgerConfig } from "./config";
+import { isFederationEnabled } from "./modules/federation";
 import { isOAuthEnabled } from "./modules/oauth/config";
 import { logEpisodicEvent, runConsolidation } from "./core/consolidation";
 import {
@@ -262,6 +263,7 @@ export class LemonLedgerDO extends DurableObject<Env> implements LedgerServiceCo
       kvCacheEnabled: Boolean(
         this.env.LEDGER_CACHE && typeof this.env.LEDGER_CACHE.get === "function"
       ),
+      federationEnabled: isFederationEnabled(this.env),
       counts,
       namespaces,
       observedClients,

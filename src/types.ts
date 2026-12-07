@@ -1,8 +1,9 @@
 /**
- * Shared TypeScript contracts for Lemon Ledger v0.3.
+ * Shared TypeScript contracts for Lemon Ledger v0.4.
  * Covers core cognitive engine (src/core/*, src/mcp/*, src/ledger-do.ts),
  * the modular 4-tab Cognitive Dashboard (src/modules/dashboard/*),
- * and the opt-in OAuth 2.1 / OIDC connector module (src/modules/oauth/*).
+ * the opt-in OAuth 2.1 / OIDC connector module (src/modules/oauth/*),
+ * and the opt-in Hybrid Cloud-to-LAN Federation module (src/modules/federation/*).
  */
 
 export type LlmProviderName = "workers_ai" | "openai_compatible" | "anthropic";
@@ -17,6 +18,10 @@ export interface Env {
 
   // Optional Cloudflare KV binding for OAuth jti revocation, JWKS caching & auth rate limiting
   LEDGER_CACHE?: KVNamespace;
+
+  // Optional Tier-2 Archive Federation bindings (src/modules/federation/)
+  ARCHIVE_DB?: D1Database;
+  ARCHIVE_VECTOR_INDEX?: VectorizeIndex;
 
   // Declarative tenant & behavior vars
   LEDGER_NAME?: string;
@@ -63,6 +68,18 @@ export interface Env {
   OAUTH_RATE_LIMIT_MAX_FAILURES?: string;
   OAUTH_RATE_LIMIT_WINDOW_SECONDS?: string;
   ALLOW_INSECURE_OIDC_ISSUER?: string;
+
+  // Opt-in Hybrid Cloud-to-LAN Federation (src/modules/federation/)
+  FEDERATION_ENABLED?: string;
+  ARCHIVE_EMBEDDING_MODEL?: string;
+  ARCHIVE_FTS_TABLE?: string;
+  ARCHIVE_DOCS_TABLE?: string;
+  FEDERATION_ARCHIVE_FTS_WEIGHT?: string;
+  FEDERATION_ARCHIVE_VEC_WEIGHT?: string;
+  FEDERATION_ARCHIVE_MAX_CANDIDATES?: string;
+  FEDERATION_ARCHIVE_SNIPPET_CHARS?: string;
+  FEDERATION_SYNC_MAX_BATCH?: string;
+  FEDERATION_SYNC_NAMESPACE?: string;
 
   // Nocturnal consolidation tuning
   CONSOLIDATION_HOUR_UTC?: string;
@@ -224,6 +241,8 @@ export interface ScoreExplanation {
   lexicalRank: number | null;
   vectorRank: number | null;
   vectorScore: number | null;
+  archiveFtsRank?: number | null;
+  archiveVecRank?: number | null;
   rrfScore: number;
   rerankScore: number | null;
   recencyDecay: number;
@@ -248,6 +267,7 @@ export interface RankedCandidate {
   confidence: number;
   accessCount?: number;
   sourceEventIds?: number[];
+  sourceTier?: "ledger" | "archive";
   updatedAt: number;
   score: number;
   explanation?: ScoreExplanation;
@@ -268,6 +288,9 @@ export interface HybridRecallResult {
     reranked: boolean;
     packingOrder: "u_shaped" | "descending";
     latencyMs: number;
+    federated?: boolean;
+    archiveFtsCount?: number;
+    archiveVecCount?: number;
   };
 }
 
@@ -607,6 +630,7 @@ export interface LedgerHealthResult {
   queueEnabled: boolean;
   oauthEnabled: boolean;
   kvCacheEnabled: boolean;
+  federationEnabled: boolean;
   counts: {
     activeMemories: number;
     supersededMemories: number;

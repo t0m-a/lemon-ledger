@@ -1,0 +1,26 @@
+{
+  "source": "local-markdown-vault",
+  "clientId": "lan-sync-daemon",
+  "namespace": "work",
+  "batchSize": 25,
+  "stateFile": "./.lemon-sync-state.json",
+  "ledger": {
+    "url": "https://ledger.example.com",
+    "mode": "federation",
+    "target": "ledger"
+  },
+  "markdown": {
+    "enabled": true,
+    "rootDir": "./docs",
+    "maxChunkChars": 2400,
+    "overlapChars": 160,
+    "extensions": [".md", ".mdx", ".txt"],
+    "ignoreDirs": [".git", ".obsidian", "node_modules", "dist"]
+  },
+  "qdrant": {
+    "enabled": false,
+    "url": "http://127.0.0.1:6333",
+    "collection": "knowledge_hub",
+    "batchSize": 64
+  }
+}

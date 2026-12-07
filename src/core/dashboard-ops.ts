@@ -5,6 +5,7 @@
  */
 
 import { isProtectedEntity, resolveClientId } from "../config";
+import { loadFederationConfig } from "../modules/federation";
 import type {
   ActiveDecisionRow,
   AsyncJobRow,
@@ -358,7 +359,36 @@ export function getDashboardSnapshot(
           ? "LEDGER_CACHE KV bound · OAuth disabled (PSK + rate-limiting)"
           : "Unbound (opt-in) · Static MCP_BEARER_TOKEN authentication",
       lastActivityAt: 0
-    }
+    },
+    (() => {
+      const fed = loadFederationConfig(ctx.env);
+      const boundCount = Number(fed.archiveDbEnabled) + Number(fed.archiveVectorEnabled);
+      return {
+        id: "optional-federation",
+        name: "Tier-2 Archive & LAN Federation",
+        engine: fed.archiveDbEnabled && fed.archiveVectorEnabled
+          ? "D1 FTS5 + Archive Vectorize"
+          : fed.archiveDbEnabled
+            ? "Cloudflare D1 (ARCHIVE_DB)"
+            : fed.archiveVectorEnabled
+              ? "Vectorize (ARCHIVE_VECTOR_INDEX)"
+              : fed.enabled
+                ? "Cloud-to-LAN Sync Push Only"
+                : "Unbound (Opt-In)",
+        status: fed.enabled ? "active" : "optional_unbound",
+        count: boundCount,
+        detail: fed.enabled
+          ? [
+              fed.archiveDbEnabled ? `D1 ${fed.archiveDocsTable}/${fed.archiveFtsTable}` : null,
+              fed.archiveVectorEnabled ? `Vectorize (${fed.archiveEmbeddingModel})` : null,
+              "POST /federation/sync active"
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : "Unbound (opt-in) · Zero overhead when ARCHIVE_DB / ARCHIVE_VECTOR_INDEX are unset",
+        lastActivityAt: 0
+      } satisfies DashboardStorageEngine;
+    })()
   ];
 
   const statusRank: Record<DashboardStorageEngine["status"], number> = {

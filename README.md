@@ -4,8 +4,8 @@
 
 **Model-agnostic persistent memory and active context ledger for AI coding agents on Cloudflare Edge.**
 
-[![Release](https://img.shields.io/badge/release-v0.3.0-f5c518?style=flat-square&logo=github)](https://github.com/t0m-a/lemon-ledger/releases/tag/v0.3.0)
-[![Phase](https://img.shields.io/badge/phase-v0.3.0%20OAuth%202.1%20%2F%20OIDC-2ea44f?style=flat-square)](https://lemonledger.dev/health)
+[![Release](https://img.shields.io/badge/release-v0.4.0-f5c518?style=flat-square&logo=github)](https://github.com/t0m-a/lemon-ledger/releases/tag/v0.4.0)
+[![Phase](https://img.shields.io/badge/phase-v0.4.0%20Hybrid%20Federation-2ea44f?style=flat-square)](https://lemonledger.dev/health)
 [![License](https://img.shields.io/badge/license-Apache--2.0%20%2F%20MIT-blue?style=flat-square)](./LICENSE-APACHE)
 [![MCP](https://img.shields.io/badge/protocol-MCP%20Streamable%20HTTP-6f42c1?style=flat-square)](https://modelcontextprotocol.io)
 
@@ -190,12 +190,24 @@ src/
 │   │   ├── template.ts       # 4-tab HTML shell + native <dialog> inspection modal + FOUC guard
 │   │   ├── styles.ts         # System-aware Swiss Light & Dark Mode (light-dark() + @supports fallback)
 │   │   └── client-script.ts  # XSS-safe UI controller, Top-2/Top-3 folds, KG canvas, L2 & Tab 4 reassignment
-│   └── oauth/                # [v0.3] Opt-in OAuth 2.1 + PKCE / OIDC connector & CORS/Origin allowlist
+│   ├── oauth/                # [v0.3] Opt-in OAuth 2.1 + PKCE / OIDC connector & CORS/Origin allowlist
+│   │   ├── index.ts          # Barrel exports
+│   │   ├── config.ts         # Multi-client redirect presets (claude/chatgpt/gemini/loopback), CORS & dual-key config
+│   │   ├── tokens.ts         # HMAC-SHA256 signed tokens (lstate/lcode/lat/lrt), PKCE S256, KV jti revocation & rate-limit
+│   │   ├── oidc.ts           # Generic OIDC discovery & RS256/ES256 JWKS verification + /userinfo fallback
+│   │   └── routes.ts         # RFC 9728/8414/7591/7009 endpoints, CORS preflight & PSK/OAuth privilege boundary
+│   └── federation/           # [v0.4] Opt-in Hybrid Cloud-to-LAN & Tier-2 Archive Federation
 │       ├── index.ts          # Barrel exports
-│       ├── config.ts         # Multi-client redirect presets (claude/chatgpt/gemini/loopback), CORS & dual-key config
-│       ├── tokens.ts         # HMAC-SHA256 signed tokens (lstate/lcode/lat/lrt), PKCE S256, KV jti revocation & rate-limit
-│       ├── oidc.ts           # Generic OIDC discovery & RS256/ES256 JWKS verification + /userinfo fallback
-│       └── routes.ts         # RFC 9728/8414/7591/7009 endpoints, CORS preflight & PSK/OAuth privilege boundary
+│       ├── config.ts         # Opt-in ARCHIVE_DB / ARCHIVE_VECTOR_INDEX / sync config & safe SQL identifiers
+│       ├── archive.ts        # Tier-2 D1 FTS5 + secondary Vectorize retrieval, 4-way RRF fusion & D1 schema DDL
+│       ├── sync.ts           # Incremental Cloud-to-LAN batch ingestion (ledger/archive/both), denylist & pruning
+│       └── routes.ts         # PSK-only /federation/status, /federation/sync & /federation/archive/init endpoints
+templates/
+└── local-sync/               # [v0.4] Generic zero-dependency local Markdown & Qdrant sync daemon template
+    ├── sync-daemon.mjs       # Heading-aware Markdown chunker, Qdrant scroll adapter, incremental diff & HTTPS pusher
+    ├── sync.config.example.json
+    ├── archive-d1-schema.sql # Ready-to-run Cloudflare D1 archive_docs + archive_fts schema
+    └── README.md
 └── core/
     ├── dashboard-ops.ts      # Dashboard snapshot, L2-filtered paginated explorer, atomic namespace reassignment
     ├── event-log.ts          # L2 Tier-2 Event Store drill-down (describe/search/window/guarded sql) & provenance helpers
@@ -217,7 +229,7 @@ src/
 - [x] **Phase 1.1 — `v0.1.x` L2 Event-Log Drill-Down, Provenance Lineage & Closed-Loop Consolidation:** **Tier-2 Immutable Event Log & Read-Only SQL/FTS5 Drill-Down** (`episodic_logs_fts`, `query_event_log` under `PRAGMA query_only = ON` + `EXPLAIN QUERY PLAN` table allowlist), **L0/L1 → L2 Provenance Lineage (indexed `source_event_ids` on both `memories` and `decisions`, rendered in `<ledger_context>`)**, **Closed-Loop Outcome-Calibrated Consolidation** (`outcome_failure_audit` staging, conservative verified-outcome confidence calibration, nocturnal failure sweep), lossless `UPDATE` LIFO rollback, full-payload chunked denylist scanning, and Cloudflare DO/Vectorize platform-limit hardening
 - [x] **Phase 2 — `v0.2.0` Cognitive Dashboard Module:** Modular 4-tab Cognitive Dashboard (`src/modules/dashboard/`, served at `GET /dashboard`, `GET /mcp?ui=1`, and WAF-safe `POST /mcp?noc=<action>`) with system-aware **Swiss Light & Dark Mode**, collapsible Top-2 Connected Surfaces / Top-3 Storage Engine folds, **Tab 2** Tier-2 L2 Event-Log Drill-Down positioned above the L2/epistemic-filtered Memory Explorer (with frame-wrapped `ID:`/`URI:` cards & native `<dialog>` inline governance), **Tab 3** `localStorage`-persisted `memory_conflicts` filtering, **Tab 4** Direct Namespace Classification Override & Persistence (atomic SQLite/FTS5/Vectorize + LIFO rollback), and dynamic client discovery
 - [x] **Phase 3 — `v0.3.0` OAuth 2.1 / OIDC Connector Module:** Opt-in OAuth 2.1 + PKCE (`S256`), fail-closed CORS/Origin allowlist, generic OIDC upstream connector (`RS256`/`ES256` JWKS + `/userinfo` fallback, Cloudflare Access compatible), RFC 9728/8414/7591/7009 discovery/DCR/revocation endpoints, multi-client redirect presets (`claude`, `chatgpt`, `gemini`, `loopback`), dual-key `OAUTH_HMAC_SECRET` rotation, optional `LEDGER_CACHE` KV `jti` revocation / replay protection / rate limiting, and strict PSK-only privilege separation for Dashboard NOC actions (`src/modules/oauth/`)
-- [ ] **Phase 4 — `v0.4` Hybrid Cloud-to-LAN Federation Module:** Opt-in Tier-2 archive federation (`src/modules/federation/`) and generic local Markdown / vector sync template
+- [x] **Phase 4 — `v0.4.0` Hybrid Cloud-to-LAN Federation Module:** Opt-in Tier-2 archive federation (`src/modules/federation/`: D1 `ARCHIVE_DB` FTS5 + secondary `ARCHIVE_VECTOR_INDEX` 4-way RRF recall, PSK-only `/federation/status`, `/federation/sync`, and `/federation/archive/init` routes, zero overhead when unbound) and generic zero-dependency local Markdown / Qdrant sync daemon template (`templates/local-sync/`)
 - **Planned Commercial Add-Ons:** **Backup / DR / BCDR** (`R2` off-site snapshots, point-in-time recovery bookmarks, cross-region recovery) for all client tiers, and **Enterprise Multi-Tenant SaaS** (`instanceId`-routed multi-DO workspace sharding on commercial request)
 
 ---

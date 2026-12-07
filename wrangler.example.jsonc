@@ -30,7 +30,20 @@
       "binding": "VECTOR_INDEX",
       "index_name": "lemon-ledger-bge-m3"
     }
+    // Optional for Phase 4 Tier-2 Archive Federation (secondary Vectorize index):
+    // ,{
+    //   "binding": "ARCHIVE_VECTOR_INDEX",
+    //   "index_name": "lemon-ledger-archive-vec"
+    // }
   ],
+  // Optional for Phase 4 Tier-2 Archive Federation (Cloudflare D1 FTS5 archive):
+  // "d1_databases": [
+  //   {
+  //     "binding": "ARCHIVE_DB",
+  //     "database_name": "lemon-ledger-archive",
+  //     "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+  //   }
+  // ],
   "ai": {
     "binding": "AI"
   },
@@ -101,5 +114,14 @@
     // "OAUTH_REDIRECT_PRESETS": "claude,chatgpt,gemini,loopback",
     // "OAUTH_ALLOWED_REDIRECT_ORIGINS": "https://app.example.com",
     // "OAUTH_ALLOWED_ORIGINS": "https://claude.ai,https://chatgpt.com,https://gemini.google.com"
+    //
+    // Optional for Phase 4 Hybrid Cloud-to-LAN Federation (disabled by default):
+    // "FEDERATION_ENABLED": "true",
+    // "ARCHIVE_EMBEDDING_MODEL": "@cf/baai/bge-m3",
+    // "FEDERATION_ARCHIVE_FTS_WEIGHT": "0.95",
+    // "FEDERATION_ARCHIVE_VEC_WEIGHT": "1.0",
+    // "FEDERATION_ARCHIVE_MAX_CANDIDATES": "15",
+    // "FEDERATION_SYNC_MAX_BATCH": "50",
+    // "FEDERATION_SYNC_NAMESPACE": "work"
   }
 }
