@@ -110,9 +110,9 @@ export async function handleDashboardActionRequest(
 
   const authFailure = await authorizeBearer(request, env);
   if (authFailure) {
-    // Preserve fail-closed 503 when MCP_BEARER_TOKEN is unconfigured;
+    // Preserve fail-closed 503 (unconfigured) and 429 (KV rate-limited);
     // return WAF-safe HTTP 200 { ok: false, authError: true } on invalid/missing token.
-    if (authFailure.status === 503) {
+    if (authFailure.status === 503 || authFailure.status === 429) {
       return authFailure;
     }
     return Response.json(

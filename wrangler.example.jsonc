@@ -53,6 +53,14 @@
   //     }
   //   ]
   // },
+  // Optional: uncomment to bind Cloudflare KV for OAuth 2.1 jti revocation,
+  // upstream OIDC JWKS caching, and auth brute-force rate limiting.
+  // "kv_namespaces": [
+  //   {
+  //     "binding": "LEDGER_CACHE",
+  //     "id": "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+  //   }
+  // ],
   "observability": {
     "enabled": true,
     "logs": {
@@ -66,8 +74,10 @@
   },
   // Secrets (NEVER hardcode in `vars` below — provision with Wrangler encrypted secrets):
   //   npx wrangler secret put MCP_BEARER_TOKEN
-  //   npx wrangler secret put LLM_API_KEY       (required only when LLM_PROVIDER != "workers_ai")
-  //   npx wrangler secret put CONTENT_DENYLIST_B64  (optional base64 content policy)
+  //   npx wrangler secret put OAUTH_HMAC_SECRET      (optional: dedicated OAuth 2.1 token signing secret)
+  //   npx wrangler secret put OAUTH_CLIENT_SECRET    (optional: upstream OIDC client secret)
+  //   npx wrangler secret put LLM_API_KEY            (required only when LLM_PROVIDER != "workers_ai")
+  //   npx wrangler secret put CONTENT_DENYLIST_B64   (optional base64 content policy)
   "vars": {
     "LEDGER_NAME": "Lemon Ledger",
     "LEDGER_INSTANCE_ID": "primary-ledger",
@@ -82,5 +92,14 @@
     // Optional for external LLM providers:
     // "LLM_API_BASE": "https://api.openai.com/v1",
     // "ALLOW_INSECURE_LLM_BASE": "false"  // Set "true" only for local http:// endpoints
+    //
+    // Optional for Phase 3 OAuth 2.1 / OIDC Connector (disabled by default):
+    // "OAUTH_ENABLED": "true",
+    // "OAUTH_OIDC_ISSUER": "https://idp.example.com",
+    // "OAUTH_TEAM_DOMAIN": "https://example.cloudflareaccess.com",
+    // "OAUTH_CLIENT_ID": "your-oidc-client-id",
+    // "OAUTH_REDIRECT_PRESETS": "claude,chatgpt,gemini,loopback",
+    // "OAUTH_ALLOWED_REDIRECT_ORIGINS": "https://app.example.com",
+    // "OAUTH_ALLOWED_ORIGINS": "https://claude.ai,https://chatgpt.com,https://gemini.google.com"
   }
 }

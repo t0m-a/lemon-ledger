@@ -1,7 +1,8 @@
 /**
- * Shared TypeScript contracts for Lemon Ledger v0.2.
- * Covers core cognitive engine (src/core/*, src/mcp/*, src/ledger-do.ts)
- * and the modular 4-tab Cognitive Dashboard (src/modules/dashboard/*).
+ * Shared TypeScript contracts for Lemon Ledger v0.3.
+ * Covers core cognitive engine (src/core/*, src/mcp/*, src/ledger-do.ts),
+ * the modular 4-tab Cognitive Dashboard (src/modules/dashboard/*),
+ * and the opt-in OAuth 2.1 / OIDC connector module (src/modules/oauth/*).
  */
 
 export type LlmProviderName = "workers_ai" | "openai_compatible" | "anthropic";
@@ -13,6 +14,9 @@ export interface Env {
 
   // Optional Cloudflare Queues binding for async batch jobs (auto-falls back to sync when unset)
   LEDGER_QUEUE?: Queue<AsyncJobQueueMessage>;
+
+  // Optional Cloudflare KV binding for OAuth jti revocation, JWKS caching & auth rate limiting
+  LEDGER_CACHE?: KVNamespace;
 
   // Declarative tenant & behavior vars
   LEDGER_NAME?: string;
@@ -36,6 +40,29 @@ export interface Env {
   // Authentication & optional content guard
   MCP_BEARER_TOKEN?: string;
   CONTENT_DENYLIST_B64?: string;
+
+  // Opt-in OAuth 2.1 / OIDC connector (src/modules/oauth/)
+  OAUTH_ENABLED?: string;
+  OAUTH_HMAC_SECRET?: string;
+  OAUTH_SERVER_ORIGIN?: string;
+  OAUTH_CLIENT_ID?: string;
+  OAUTH_CLIENT_SECRET?: string;
+  OAUTH_OIDC_ISSUER?: string;
+  OAUTH_TEAM_DOMAIN?: string;
+  OAUTH_AUTHORIZATION_ENDPOINT?: string;
+  OAUTH_TOKEN_ENDPOINT?: string;
+  OAUTH_JWKS_URI?: string;
+  OAUTH_USERINFO_ENDPOINT?: string;
+  OAUTH_SCOPES?: string;
+  OAUTH_REQUIRE_PKCE?: string;
+  OAUTH_REDIRECT_PRESETS?: string;
+  OAUTH_ALLOWED_REDIRECT_ORIGINS?: string;
+  OAUTH_ALLOWED_ORIGINS?: string;
+  OAUTH_ACCESS_TOKEN_TTL_SECONDS?: string;
+  OAUTH_REFRESH_TOKEN_TTL_SECONDS?: string;
+  OAUTH_RATE_LIMIT_MAX_FAILURES?: string;
+  OAUTH_RATE_LIMIT_WINDOW_SECONDS?: string;
+  ALLOW_INSECURE_OIDC_ISSUER?: string;
 
   // Nocturnal consolidation tuning
   CONSOLIDATION_HOUR_UTC?: string;
@@ -578,6 +605,8 @@ export interface LedgerHealthResult {
   ledgerName: string;
   llmProvider: LlmProviderName;
   queueEnabled: boolean;
+  oauthEnabled: boolean;
+  kvCacheEnabled: boolean;
   counts: {
     activeMemories: number;
     supersededMemories: number;

@@ -6,6 +6,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { loadLedgerConfig, type CompiledLedgerConfig } from "./config";
+import { isOAuthEnabled } from "./modules/oauth/config";
 import { logEpisodicEvent, runConsolidation } from "./core/consolidation";
 import {
   getDashboardSnapshot,
@@ -256,6 +257,10 @@ export class LemonLedgerDO extends DurableObject<Env> implements LedgerServiceCo
       llmProvider: this.llm.name,
       queueEnabled: Boolean(
         this.env.LEDGER_QUEUE && typeof this.env.LEDGER_QUEUE.send === "function"
+      ),
+      oauthEnabled: isOAuthEnabled(this.env),
+      kvCacheEnabled: Boolean(
+        this.env.LEDGER_CACHE && typeof this.env.LEDGER_CACHE.get === "function"
       ),
       counts,
       namespaces,

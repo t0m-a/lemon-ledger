@@ -339,6 +339,25 @@ export function getDashboardSnapshot(
         ? `${health.counts.asyncJobs} jobs tracked via LEDGER_QUEUE`
         : `Unbound (opt-in) · ${health.counts.asyncJobs} jobs via sync fallback`,
       lastActivityAt: lastJobTs
+    },
+    {
+      id: "optional-oauth-kv",
+      name: "OAuth 2.1 / OIDC & KV Cache",
+      engine: health.kvCacheEnabled
+        ? "Cloudflare KV (LEDGER_CACHE)"
+        : health.oauthEnabled
+          ? "Stateless OAuth 2.1 + PKCE"
+          : "Static Bearer PSK Only",
+      status: health.oauthEnabled || health.kvCacheEnabled ? "active" : "optional_unbound",
+      count: Number(health.oauthEnabled) + Number(health.kvCacheEnabled),
+      detail: health.oauthEnabled
+        ? health.kvCacheEnabled
+          ? "OAuth 2.1/OIDC active · KV jti revocation & rate-limiting enabled"
+          : "OAuth 2.1/OIDC active · LEDGER_CACHE KV optional (stateless mode)"
+        : health.kvCacheEnabled
+          ? "LEDGER_CACHE KV bound · OAuth disabled (PSK + rate-limiting)"
+          : "Unbound (opt-in) · Static MCP_BEARER_TOKEN authentication",
+      lastActivityAt: 0
     }
   ];
 

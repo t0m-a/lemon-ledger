@@ -1,11 +1,11 @@
 /**
- * Cloudflare Worker entrypoint for Lemon Ledger v0.2.
+ * Cloudflare Worker entrypoint for Lemon Ledger v0.3.
  * Exposes Streamable HTTP MCP transport on POST /mcp, ledger health on GET /health,
  * the modular 4-tab Cognitive Dashboard on GET /dashboard, GET /mcp?ui=1, GET /favicon.ico,
- * and POST /mcp?noc=<action>, plus an optional Cloudflare Queues batch consumer.
+ * and POST /mcp?noc=<action>, the opt-in OAuth 2.1 / OIDC connector module
+ * (src/modules/oauth/), plus an optional Cloudflare Queues batch consumer.
  *
  * Reserved extension hooks for upcoming releases:
- * - [v0.3] Opt-in OAuth 2.1 / OIDC connector (`src/modules/oauth/`)
  * - [v0.4] Opt-in Hybrid Cloud-to-LAN Federation module (`src/modules/federation/`)
  */
 
@@ -17,6 +17,13 @@ import {
   handleDashboardUiRequest,
   handleFaviconRequest
 } from "./modules/dashboard";
+import {
+  authorizeRequest,
+  handleCorsPreflight,
+  handleOAuthRoute,
+  loadOAuthConfig,
+  withCorsHeaders
+} from "./modules/oauth";
 import type { AsyncJobQueueMessage, Env, LedgerServiceContract } from "./types";
 import { LEDGER_SERVER_NAME, LEDGER_VERSION } from "./version";
 
@@ -26,42 +33,6 @@ function getLedgerStub(env: Env): LedgerServiceContract {
   const config = loadLedgerConfig(env);
   const id = env.LEDGER_DO.idFromName(config.instanceId);
   return env.LEDGER_DO.get(id) as unknown as LedgerServiceContract;
-}
-
-/**
- * Constant-time token verification using SHA-256 digest + full 32-byte XOR comparison.
- * Avoids leaking token length and works identically in Cloudflare Workers and Node 22.
- */
-async function timingSafeTokenEqual(expected: string, actual: string): Promise<boolean> {
-  const encoder = new TextEncoder();
-  const [expectedDigest, actualDigest] = await Promise.all([
-    crypto.subtle.digest("SHA-256", encoder.encode(expected)),
-    crypto.subtle.digest("SHA-256", encoder.encode(actual))
-  ]);
-  const expectedBytes = new Uint8Array(expectedDigest);
-  const actualBytes = new Uint8Array(actualDigest);
-
-  let diff = 0;
-  for (let i = 0; i < expectedBytes.length; i++) {
-    diff |= expectedBytes[i] ^ actualBytes[i];
-  }
-  return diff === 0;
-}
-
-function unauthorizedResponse(): Response {
-  return Response.json(
-    {
-      jsonrpc: "2.0",
-      error: { code: -32001, message: "Unauthorized" },
-      id: null
-    },
-    {
-      status: 401,
-      headers: {
-        "WWW-Authenticate": "Bearer"
-      }
-    }
-  );
 }
 
 const MAX_MCP_REQUEST_BYTES = 2 * 1024 * 1024;
@@ -84,19 +55,6 @@ function withSecurityHeaders(response: Response): Response {
   });
 }
 
-function authMisconfiguredResponse(): Response {
-  return Response.json(
-    {
-      jsonrpc: "2.0",
-      error: { code: -32001, message: "Server authentication is not configured" },
-      id: null
-    },
-    {
-      status: 503
-    }
-  );
-}
-
 function payloadTooLargeResponse(): Response {
   return Response.json(
     {
@@ -108,30 +66,13 @@ function payloadTooLargeResponse(): Response {
   );
 }
 
-async function authorizeBearerRequest(request: Request, env: Env): Promise<Response | null> {
-  // [v0.3] Extension hook: opt-in OAuth 2.1 / OIDC token verification (`src/modules/oauth/`).
-  const expectedToken = env.MCP_BEARER_TOKEN?.trim();
-  if (!expectedToken) {
-    return authMisconfiguredResponse();
-  }
-
-  const authHeader = request.headers.get("Authorization");
-  if (!authHeader) {
-    return unauthorizedResponse();
-  }
-
-  const bearerMatch = authHeader.match(/^Bearer\s+(\S.*)$/i);
-  const presentedToken = bearerMatch?.[1]?.trim();
-  if (!presentedToken) {
-    return unauthorizedResponse();
-  }
-
-  const valid = await timingSafeTokenEqual(expectedToken, presentedToken);
-  if (!valid) {
-    return unauthorizedResponse();
-  }
-
-  return null;
+/**
+ * Strict PSK-only authorizer for privileged administrative routes (e.g., Dashboard NOC actions).
+ * OAuth tokens are never permitted to execute admin mutations.
+ */
+async function authorizePskOnly(request: Request, env: Env): Promise<Response | null> {
+  const result = await authorizeRequest(request, env, { allowOAuth: false });
+  return result.authorized ? null : (result.failureResponse ?? null);
 }
 
 async function handleHealthRequest(request: Request, env: Env): Promise<Response> {
@@ -147,9 +88,9 @@ async function handleHealthRequest(request: Request, env: Env): Promise<Response
     );
   }
 
-  // Only return full internal ledger diagnostics when a valid Bearer token is presented.
+  // Only return full internal ledger diagnostics when a valid Bearer token (PSK) is presented.
   // Unauthenticated GET /health returns minimal liveness with zero DO queries or data disclosure.
-  const authFailure = await authorizeBearerRequest(request, env);
+  const authFailure = await authorizePskOnly(request, env);
   if (authFailure) {
     return Response.json(
       {
@@ -174,7 +115,6 @@ async function handleHealthRequest(request: Request, env: Env): Promise<Response
 }
 
 async function handleMcpRequest(request: Request, env: Env): Promise<Response> {
-  // [v0.3] Extension hook: CORS preflight (`OPTIONS /mcp`) and `Origin` allowlist for browser OAuth clients.
   if (request.method !== "POST") {
     return Response.json(
       {
@@ -191,9 +131,9 @@ async function handleMcpRequest(request: Request, env: Env): Promise<Response> {
     );
   }
 
-  const authFailure = await authorizeBearerRequest(request, env);
-  if (authFailure) {
-    return authFailure;
+  const auth = await authorizeRequest(request, env, { allowOAuth: true });
+  if (!auth.authorized && auth.failureResponse) {
+    return auth.failureResponse;
   }
 
   const contentLengthHeader = request.headers.get("Content-Length");
@@ -217,7 +157,7 @@ async function handleMcpRequest(request: Request, env: Env): Promise<Response> {
   const clientId = resolveClientId(
     undefined,
     request.headers.get("X-Ledger-Client-Id"),
-    "mcp-client"
+    auth.mode === "oauth" ? (auth.clientId || "oauth-mcp-client") : "mcp-client"
   );
   const stub = getLedgerStub(env);
 
@@ -246,6 +186,12 @@ export default {
     const url = new URL(request.url);
     const { pathname } = url;
 
+    // Opt-in CORS preflight handling when OAuth or explicit OAUTH_ALLOWED_ORIGINS are configured
+    const preflight = handleCorsPreflight(request, env);
+    if (preflight) {
+      return withSecurityHeaders(preflight);
+    }
+
     if (pathname === "/favicon.ico") {
       return handleFaviconRequest();
     }
@@ -256,6 +202,12 @@ export default {
 
     if (pathname === "/health") {
       return withSecurityHeaders(await handleHealthRequest(request, env));
+    }
+
+    // Opt-in OAuth 2.1 / OIDC discovery, registration, authorize, callback, token, revoke & userinfo
+    const oauthResponse = await handleOAuthRoute(request, env);
+    if (oauthResponse) {
+      return withSecurityHeaders(oauthResponse);
     }
 
     if (pathname === "/mcp") {
@@ -269,15 +221,16 @@ export default {
             request,
             env,
             getLedgerStub(env),
-            authorizeBearerRequest,
+            authorizePskOnly,
             nocAction
           )
         );
       }
-      return withSecurityHeaders(await handleMcpRequest(request, env));
+      const oauthConfig = loadOAuthConfig(env, request.url);
+      const mcpRes = await handleMcpRequest(request, env);
+      return withSecurityHeaders(withCorsHeaders(mcpRes, request, oauthConfig));
     }
 
-    // [v0.3] Extension hook: OAuth 2.1 / OIDC discovery & token routes (`src/modules/oauth/`).
     // [v0.4] Extension hook: Hybrid Cloud-to-LAN Federation routes (`src/modules/federation/`).
 
     return withSecurityHeaders(
