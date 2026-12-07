@@ -991,7 +991,7 @@ export const DASHBOARD_CLIENT_SCRIPT = `
             '<td><span class="pill">' + esc(m.operation) + "</span>" + (m.rolled_back ? ' <span class="pill pill-warn">rolled back</span>' : "") + "</td>" +
             '<td><span class="pill pill-accent">' + esc(m.namespace) + "</span>" + (m.old_namespace && m.old_namespace !== m.namespace ? " ← " + esc(m.old_namespace) : "") + "</td>" +
             '<td class="memory-meta-line">' + esc(m.memory_id) + "<br>" + esc(m.new_title || m.old_title || "") + "</td>" +
-            "<td>" + esc(m.client_id) + "<br><span class=\"fold-meta\">" + esc(fmtTime(m.created_at)) + "</span></td>" +
+            "<td>" + esc(m.client_id) + '<br><span class="fold-meta">' + esc(fmtTime(m.created_at)) + "</span></td>" +
             "<td>" + (canRollback ? '<button type="button" class="btn btn-sm btn-danger" data-action="rollback-mutation" data-mutation-id="' + esc(m.mutation_id) + '">Rollback</button>' : "—") + "</td>" +
             "</tr>"
           );
@@ -1061,6 +1061,15 @@ export const DASHBOARD_CLIENT_SCRIPT = `
       safeStorageSet(sessionStorage, TOKEN_STORAGE_KEY, val);
       refreshDashboard();
     });
+
+    if (tokenInput) {
+      tokenInput.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          document.getElementById("btn-unlock").click();
+        }
+      });
+    }
 
     document.getElementById("btn-lock").addEventListener("click", function () {
       safeStorageRemove(sessionStorage, TOKEN_STORAGE_KEY);
