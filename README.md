@@ -4,15 +4,15 @@
 
 ### **Model-Agnostic Persistent Memory, Temporal Knowledge Graph & Active Context Ledger for AI Coding Agents**
 
-[![Release v0.4.0](https://img.shields.io/badge/Release-v0.4.0_Shipped_%26_Live-F5C518?style=for-the-badge&logo=github&logoColor=111827)](https://github.com/t0m-a/lemon-ledger/releases/tag/v0.4.0)
-[![MCP Streamable HTTP](https://img.shields.io/badge/MCP-Streamable_HTTP_(13_Tools)-0051C3?style=for-the-badge&logo=cloudflare&logoColor=white)](https://modelcontextprotocol.io)
+[![Release v0.4.0](https://img.shields.io/badge/Release-v0.4.0_Shipped_%26_Live-F5C518?style=for-the-badge&logo=github&logoColor=111827)](https://github.com/t0m-a/lemon-ledger/releases)
+[![MCP Streamable HTTP](https://img.shields.io/badge/MCP-Streamable_HTTP_%2813_Tools%29-0051C3?style=for-the-badge&logo=cloudflare&logoColor=white)](https://modelcontextprotocol.io)
 [![Cognitive Dashboard](https://img.shields.io/badge/Dashboard-4--Tab_Swiss_Light_%2F_Dark-06B6D4?style=for-the-badge&logo=cloudflareworkers&logoColor=white)](https://lemonledger.dev/dashboard)
 [![OAuth 2.1 & OIDC](https://img.shields.io/badge/Auth-PSK_%2B_Opt--In_OAuth_2.1_%2F_OIDC-10B981?style=for-the-badge&logo=openid&logoColor=white)](#opt-in-modules-v02--v04)
 [![Hybrid Federation](https://img.shields.io/badge/Federation-Opt--In_D1_%2B_LAN_Sync-8B5CF6?style=for-the-badge&logo=sqlite&logoColor=white)](#opt-in-modules-v02--v04)
 
 [![Cloudflare Workers & DO](https://img.shields.io/badge/Cloudflare-Workers_%2B_DO_SQLite_FTS5-F38020?style=for-the-badge&logo=cloudflare&logoColor=white)](https://developers.cloudflare.com/durable-objects/)
-[![Vectorize & Reranker](https://img.shields.io/badge/Vectorize-bge--m3_(1024d)_%2B_bge--reranker-F59E0B?style=for-the-badge&logo=cloudflare&logoColor=white)](https://developers.cloudflare.com/vectorize/)
-[![Pluggable LLM](https://img.shields.io/badge/Inference-Workers_AI_%7C_OpenAI_%7C_Anthropic-EC4899?style=for-the-badge&logo=openai&logoColor=white)](./src/llm-provider.ts)
+[![Vectorize & Reranker](https://img.shields.io/badge/Vectorize-bge--m3_%281024d%29_%2B_bge--reranker-F59E0B?style=for-the-badge&logo=cloudflare&logoColor=white)](https://developers.cloudflare.com/vectorize/)
+[![Pluggable LLM](https://img.shields.io/badge/Inference-Workers_AI_%7C_OpenAI_%7C_Anthropic-EC4899?style=for-the-badge&logo=anthropic&logoColor=white)](./src/llm-provider.ts)
 [![TypeScript 5.8](https://img.shields.io/badge/TypeScript-5.8_Strict_%2B_Zod_v4-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](./tsconfig.json)
 [![Dual License](https://img.shields.io/badge/License-Apache--2.0_%2F_MIT-2EA44F?style=for-the-badge)](./LICENSE-APACHE)
 
