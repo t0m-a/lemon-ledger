@@ -208,7 +208,7 @@ npm run typecheck
 npm run deploy
 ```
 
-> **Encrypted Secrets Only:** Never hardcode `MCP_BEARER_TOKEN`, `OAUTH_HMAC_SECRET`, `OAUTH_CLIENT_SECRET`, or `LLM_API_KEY` in `wrangler.jsonc` `vars`. Always provision them via `npx wrangler secret put`. To switch server-side consolidation from default Workers AI to OpenAI-compatible or Anthropic, set `LLM_PROVIDER`, `LLM_MODEL`, and an `https://` `LLM_API_BASE` in `vars` and run `npx wrangler secret put LLM_API_KEY`.
+> **Encrypted Secrets Only:** Never hardcode `MCP_BEARER_TOKEN`, `OAUTH_HMAC_SECRET`, `OAUTH_CLIENT_SECRET`, or `LLM_API_KEY` in `wrangler.jsonc` `vars`. Always provision them via `npx wrangler secret put`. To switch server-side consolidation from default Workers AI to OpenAI-compatible or Anthropic, set `LLM_PROVIDER`, `LLM_MODEL`, and an `https://` `LLM_API_BASE` in `vars` (set `ALLOW_INSECURE_LLM_BASE="true"` only for local `http://` development endpoints) and run `npx wrangler secret put LLM_API_KEY`.
 
 Verify your live deployment:
 
