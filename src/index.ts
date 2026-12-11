@@ -12,6 +12,8 @@ import { loadLedgerConfig, resolveClientId } from "./config";
 import { registerLedgerTools } from "./mcp/tools";
 import {
   handleDashboardActionRequest,
+  handleDashboardLoginRequest,
+  handleDashboardLogoutRequest,
   handleDashboardUiRequest,
   handleFaviconRequest
 } from "./modules/dashboard";
@@ -195,8 +197,28 @@ export default {
       return handleFaviconRequest();
     }
 
-    if (pathname === "/dashboard") {
-      return handleDashboardUiRequest(request, env);
+    if (pathname === "/robots.txt") {
+      return withSecurityHeaders(
+        new Response("User-agent: *\nDisallow: /\n", {
+          status: 200,
+          headers: {
+            "Content-Type": "text/plain; charset=utf-8",
+            "Cache-Control": "public, max-age=3600"
+          }
+        })
+      );
+    }
+
+    if (pathname === "/auth/login") {
+      return withSecurityHeaders(await handleDashboardLoginRequest(request, env));
+    }
+
+    if (pathname === "/auth/logout") {
+      return withSecurityHeaders(handleDashboardLogoutRequest(request));
+    }
+
+    if (pathname === "/" || pathname === "/dashboard") {
+      return await handleDashboardUiRequest(request, env);
     }
 
     if (pathname === "/health") {
@@ -211,7 +233,7 @@ export default {
 
     if (pathname === "/mcp") {
       if (request.method === "GET" && url.searchParams.get("ui") === "1") {
-        return handleDashboardUiRequest(request, env);
+        return await handleDashboardUiRequest(request, env);
       }
       const nocAction = url.searchParams.get("noc")?.trim();
       if (nocAction) {

@@ -20,6 +20,125 @@ function escapeHtml(value: string): string {
 
 export const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#151b23"/><ellipse cx="32" cy="34" rx="20" ry="15" fill="#f5c518"/><path d="M12 34c-3 0-4-2-4-2s2-2 5-2M52 34c3 0 4-2 4-2s-2-2-5-2" stroke="#f5c518" stroke-width="3" stroke-linecap="round"/><path d="M32 19c4-6 10-7 12-5-2 4-6 7-12 5z" fill="#3fb950"/></svg>`;
 
+/**
+ * Minimal zero-leak sign-in gate served to unauthenticated requests on GET /,
+ * GET /dashboard, and GET /mcp?ui=1. Contains zero dashboard DOM, zero instance
+ * metadata, and zero browser-storage token persistence.
+ */
+export function renderLoginGateHtml(): string {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="robots" content="noindex, nofollow" />
+  <script>try{var s=localStorage.getItem("color-scheme");if(s==="light"||s==="dark"){document.querySelector('meta[name="color-scheme"]').content=s;}}catch(e){}</script>
+  <title>Sign in</title>
+  <link rel="icon" href="/favicon.ico" type="image/svg+xml" />
+  <style>
+    :root {
+      color-scheme: light dark;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 16px;
+      background: light-dark(#f4f4f5, #09090b);
+      color: light-dark(#09090b, #fafafa);
+    }
+    main {
+      width: 100%;
+      max-width: 360px;
+      background: light-dark(#ffffff, #111113);
+      border: 1px solid light-dark(rgba(9, 9, 11, 0.16), rgba(250, 250, 250, 0.14));
+      border-radius: 10px;
+      padding: 20px;
+    }
+    h1 { margin: 0 0 12px; font-size: 16px; font-weight: 600; }
+    label { display: block; font-size: 12px; margin-bottom: 6px; color: light-dark(#52525b, #a1a1aa); }
+    input {
+      width: 100%;
+      font: inherit;
+      font-size: 14px;
+      padding: 9px 11px;
+      border-radius: 6px;
+      border: 1px solid light-dark(rgba(9, 9, 11, 0.18), rgba(250, 250, 250, 0.18));
+      background: light-dark(#f8fafc, #18181b);
+      color: inherit;
+      margin-bottom: 12px;
+    }
+    button {
+      width: 100%;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 9px 12px;
+      border-radius: 6px;
+      border: 1px solid light-dark(#09090b, #fafafa);
+      background: light-dark(#09090b, #fafafa);
+      color: light-dark(#fafafa, #09090b);
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .err { color: #ef4444; font-size: 12px; margin-top: 8px; min-height: 16px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Sign in</h1>
+    <form id="auth-form">
+      <label for="token-input">Key</label>
+      <input id="token-input" type="password" autocomplete="current-password" placeholder="Enter key..." required autofocus />
+      <button id="auth-submit-btn" type="submit">Continue</button>
+    </form>
+    <div id="auth-error" class="err" role="alert"></div>
+  </main>
+  <script>
+    (function () {
+      var form = document.getElementById("auth-form");
+      var input = document.getElementById("token-input");
+      var btn = document.getElementById("auth-submit-btn");
+      var err = document.getElementById("auth-error");
+      form.addEventListener("submit", async function (ev) {
+        ev.preventDefault();
+        var val = input.value.trim();
+        if (!val) return;
+        btn.disabled = true;
+        btn.textContent = "Signing in...";
+        err.textContent = "";
+        try {
+          var res = await fetch("/mcp?noc=auth_login", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json", "Accept": "application/json" },
+            body: JSON.stringify({ key: val })
+          });
+          var data = await res.json().catch(function () { return {}; });
+          if (!res.ok || !data.ok) {
+            err.textContent = data.error || "Invalid key.";
+            input.value = "";
+            input.focus();
+            return;
+          }
+          window.location.replace("/dashboard");
+        } catch (e) {
+          err.textContent = "Connection error.";
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "Continue";
+        }
+      });
+    })();
+  </script>
+</body>
+</html>`;
+}
+
 export function renderDashboardHtml(options: {
   ledgerName: string;
   version: string;
@@ -35,6 +154,7 @@ export function renderDashboardHtml(options: {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="light dark" />
+  <meta name="robots" content="noindex, nofollow" />
   <script>try{var s=localStorage.getItem("color-scheme");if(s==="light"||s==="dark"){document.querySelector('meta[name="color-scheme"]').content=s;}}catch(e){}</script>
   <title>${safeName} — Cognitive Dashboard v${safeVersion}</title>
   <link rel="icon" href="/favicon.ico" type="image/svg+xml" />
@@ -56,19 +176,13 @@ export function renderDashboardHtml(options: {
           <span class="icon-to-dark">☾ <span class="sr-only">Switch to dark theme</span>Dark</span>
           <span class="icon-to-light">☀ <span class="sr-only">Switch to light theme</span>Light</span>
         </button>
+        <button id="btn-lock" type="button" class="btn">Sign out</button>
       </div>
     </header>
 
-    <section class="auth-bar" aria-label="Bearer token authentication">
-      <label for="bearer-token-input" class="fold-meta"><strong>MCP Bearer Token</strong></label>
-      <input id="bearer-token-input" type="password" autocomplete="off" placeholder="Paste MCP_BEARER_TOKEN (stored in sessionStorage only)" />
-      <button id="btn-unlock" type="button" class="btn btn-primary">Unlock Dashboard</button>
-      <button id="btn-lock" type="button" class="btn">Lock</button>
-    </section>
-
     <div id="global-status" class="status-banner" hidden></div>
 
-    <main id="dashboard-main" hidden>
+    <main id="dashboard-main">
       <nav class="tabs-nav" role="tablist" aria-label="Cognitive Dashboard Sections">
         <button type="button" class="tab-btn" role="tab" data-tab="overview" aria-selected="true" aria-controls="panel-overview">1. Overview &amp; Health</button>
         <button type="button" class="tab-btn" role="tab" data-tab="explorer" aria-selected="false" aria-controls="panel-explorer">2. Memory &amp; L2 Explorer</button>

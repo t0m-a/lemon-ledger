@@ -6,6 +6,16 @@
  */
 
 import { loadLedgerConfig, resolveClientId } from "../../config";
+import {
+  createSignedToken,
+  extractClientRateLimitKey,
+  isAuthRateLimited,
+  normalizeSecretToken,
+  recordAuthFailure,
+  resolveOAuthSigningSecrets,
+  timingSafeStringEqual,
+  verifySignedToken
+} from "../oauth";
 import type {
   AsyncJobType,
   ConflictAction,
@@ -19,18 +29,87 @@ import type {
   ValidationVerdict
 } from "../../types";
 import { LEDGER_VERSION } from "../../version";
-import { FAVICON_SVG, renderDashboardHtml } from "./template";
+import { FAVICON_SVG, renderDashboardHtml, renderLoginGateHtml } from "./template";
 
 const MAX_DASHBOARD_ACTION_BYTES = 2 * 1024 * 1024;
+export const LEDGER_SESSION_COOKIE_NAME = "ll_sess";
+const LEDGER_SESSION_PREFIX = "lsess";
+const LEDGER_SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
+const AUTH_RATE_LIMIT_MAX_FAILURES = 15;
+const AUTH_RATE_LIMIT_WINDOW_SECONDS = 600;
 
 export const DASHBOARD_CSP =
   "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'";
 
+function getCookieValue(request: Request, name: string): string | null {
+  const raw = request.headers.get("cookie") || request.headers.get("Cookie");
+  if (!raw) return null;
+  for (const part of raw.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) continue;
+    if (part.slice(0, eq).trim() === name) {
+      return part.slice(eq + 1).trim();
+    }
+  }
+  return null;
+}
+
+function buildSessionCookie(token: string, isHttps: boolean): string {
+  const parts = [
+    `${LEDGER_SESSION_COOKIE_NAME}=${token}`,
+    "HttpOnly",
+    "SameSite=Strict",
+    "Path=/",
+    `Max-Age=${LEDGER_SESSION_TTL_SECONDS}`
+  ];
+  if (isHttps) parts.push("Secure");
+  return parts.join("; ");
+}
+
+function buildClearSessionCookie(isHttps: boolean): string {
+  const parts = [
+    `${LEDGER_SESSION_COOKIE_NAME}=`,
+    "HttpOnly",
+    "SameSite=Strict",
+    "Path=/",
+    "Max-Age=0"
+  ];
+  if (isHttps) parts.push("Secure");
+  return parts.join("; ");
+}
+
+function isSameOriginRequest(request: Request, expectedOrigin: string): boolean {
+  const origin = request.headers.get("Origin");
+  if (!origin) return true;
+  return origin.trim() === expectedOrigin;
+}
+
+async function verifyDashboardCookie(request: Request, env: Env): Promise<boolean> {
+  const expectedPsk = normalizeSecretToken(env.MCP_BEARER_TOKEN);
+  if (!expectedPsk) return false;
+  const { verificationSecrets } = resolveOAuthSigningSecrets(
+    env.OAUTH_HMAC_SECRET,
+    env.MCP_BEARER_TOKEN
+  );
+  const rawCookie = getCookieValue(request, LEDGER_SESSION_COOKIE_NAME);
+  if (!rawCookie || verificationSecrets.length === 0) return false;
+  const decoded = await verifySignedToken<{ typ?: string; exp?: number; jti?: string }>(
+    rawCookie,
+    LEDGER_SESSION_PREFIX,
+    verificationSecrets
+  );
+  return decoded !== null;
+}
+
 function withDashboardHeaders(response: Response, csp: string = DASHBOARD_CSP): Response {
   const headers = new Headers(response.headers);
   headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("X-Frame-Options", "DENY");
   headers.set("Content-Security-Policy", csp);
   headers.set("Referrer-Policy", "no-referrer");
+  headers.set("X-Robots-Tag", "noindex, nofollow");
+  headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -66,7 +145,7 @@ export function handleFaviconRequest(): Response {
   );
 }
 
-export function handleDashboardUiRequest(request: Request, env: Env): Response {
+export async function handleDashboardUiRequest(request: Request, env: Env): Promise<Response> {
   if (request.method !== "GET") {
     return withDashboardHeaders(
       Response.json(
@@ -76,6 +155,49 @@ export function handleDashboardUiRequest(request: Request, env: Env): Response {
       "default-src 'none'"
     );
   }
+  const url = new URL(request.url);
+  const isHttps = url.protocol === "https:";
+
+  if (url.searchParams.has("logout") || url.searchParams.has("reset")) {
+    return withDashboardHeaders(
+      new Response(renderLoginGateHtml(), {
+        status: 200,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store",
+          "Set-Cookie": buildClearSessionCookie(isHttps)
+        }
+      }),
+      DASHBOARD_CSP
+    );
+  }
+
+  let authenticated = await verifyDashboardCookie(request, env);
+  if (!authenticated) {
+    const expectedPsk = normalizeSecretToken(env.MCP_BEARER_TOKEN);
+    const providedBearer = normalizeSecretToken(request.headers.get("Authorization"));
+    if (
+      expectedPsk &&
+      providedBearer &&
+      (await timingSafeStringEqual(providedBearer, expectedPsk))
+    ) {
+      authenticated = true;
+    }
+  }
+
+  if (!authenticated) {
+    return withDashboardHeaders(
+      new Response(renderLoginGateHtml(), {
+        status: 200,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store"
+        }
+      }),
+      DASHBOARD_CSP
+    );
+  }
+
   const config = loadLedgerConfig(env);
   const html = renderDashboardHtml({
     ledgerName: config.ledgerName,
@@ -94,6 +216,108 @@ export function handleDashboardUiRequest(request: Request, env: Env): Response {
   );
 }
 
+export async function handleDashboardLoginRequest(
+  request: Request,
+  env: Env,
+  options: { wafSafeStatus?: boolean } = {}
+): Promise<Response> {
+  if (request.method !== "POST") {
+    return Response.json(
+      { ok: false, error: "Method not allowed." },
+      { status: 405, headers: { Allow: "POST" } }
+    );
+  }
+  const url = new URL(request.url);
+  if (!isSameOriginRequest(request, url.origin)) {
+    return Response.json({ ok: false, error: "Cross-origin request blocked." }, { status: 403 });
+  }
+  const expectedPsk = normalizeSecretToken(env.MCP_BEARER_TOKEN);
+  if (!expectedPsk) {
+    return Response.json(
+      { ok: false, error: "Server authentication is not configured." },
+      { status: 503, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+  const clientKey = extractClientRateLimitKey(request);
+  if (await isAuthRateLimited(clientKey, AUTH_RATE_LIMIT_MAX_FAILURES, env.LEDGER_CACHE)) {
+    return Response.json(
+      { ok: false, authError: true, error: "Too many failed sign-in attempts. Retry later." },
+      { status: 429, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+  const rawBuf = await request.arrayBuffer();
+  if (rawBuf.byteLength > 8192) {
+    return Response.json({ ok: false, error: "Request payload too large." }, { status: 413 });
+  }
+  let body: Record<string, unknown> = {};
+  const rawText = new TextDecoder().decode(rawBuf).trim();
+  if (rawText) {
+    try {
+      const parsed = JSON.parse(rawText);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>;
+      }
+    } catch {
+      return Response.json({ ok: false, error: "Invalid JSON body." }, { status: 400 });
+    }
+  }
+  const providedKey = normalizeSecretToken(
+    (typeof body.key === "string" ? body.key : "") ||
+      (typeof body.token === "string" ? body.token : "") ||
+      request.headers.get("Authorization")
+  );
+  if (!providedKey || !(await timingSafeStringEqual(providedKey, expectedPsk))) {
+    await recordAuthFailure(clientKey, AUTH_RATE_LIMIT_WINDOW_SECONDS, env.LEDGER_CACHE);
+    return Response.json(
+      { ok: false, authError: true, error: "Invalid key." },
+      { status: options.wafSafeStatus ? 200 : 401, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+  const { signingSecret } = resolveOAuthSigningSecrets(
+    env.OAUTH_HMAC_SECRET,
+    env.MCP_BEARER_TOKEN
+  );
+  const nowSec = Math.floor(Date.now() / 1000);
+  const sessionToken = await createSignedToken(
+    LEDGER_SESSION_PREFIX,
+    { iat: nowSec, exp: nowSec + LEDGER_SESSION_TTL_SECONDS },
+    signingSecret
+  );
+  return Response.json(
+    { ok: true },
+    {
+      status: 200,
+      headers: {
+        "Cache-Control": "no-store",
+        "Set-Cookie": buildSessionCookie(sessionToken, url.protocol === "https:")
+      }
+    }
+  );
+}
+
+export function handleDashboardLogoutRequest(request: Request): Response {
+  if (request.method !== "POST") {
+    return Response.json(
+      { ok: false, error: "Method not allowed." },
+      { status: 405, headers: { Allow: "POST" } }
+    );
+  }
+  const url = new URL(request.url);
+  if (!isSameOriginRequest(request, url.origin)) {
+    return Response.json({ ok: false, error: "Cross-origin request blocked." }, { status: 403 });
+  }
+  return Response.json(
+    { ok: true },
+    {
+      status: 200,
+      headers: {
+        "Cache-Control": "no-store",
+        "Set-Cookie": buildClearSessionCookie(url.protocol === "https:")
+      }
+    }
+  );
+}
+
 export async function handleDashboardActionRequest(
   request: Request,
   env: Env,
@@ -108,21 +332,43 @@ export async function handleDashboardActionRequest(
     );
   }
 
-  const authFailure = await authorizeBearer(request, env);
-  if (authFailure) {
-    // Preserve fail-closed 503 (unconfigured) and 429 (KV rate-limited);
-    // return WAF-safe HTTP 200 { ok: false, authError: true } on invalid/missing token.
-    if (authFailure.status === 503 || authFailure.status === 429) {
-      return authFailure;
+  if (action === "auth_login") {
+    return handleDashboardLoginRequest(request, env, { wafSafeStatus: true });
+  }
+  if (action === "auth_logout") {
+    return handleDashboardLogoutRequest(request);
+  }
+
+  const url = new URL(request.url);
+  const rawCookie = getCookieValue(request, LEDGER_SESSION_COOKIE_NAME);
+  let cookieAuthed = false;
+  if (rawCookie) {
+    if (!isSameOriginRequest(request, url.origin)) {
+      return Response.json(
+        { ok: false, error: "Cross-origin cookie request blocked." },
+        { status: 403 }
+      );
     }
-    return Response.json(
-      {
-        ok: false,
-        authError: true,
-        error: "Unauthorized: valid MCP_BEARER_TOKEN required."
-      },
-      { status: 200 }
-    );
+    cookieAuthed = await verifyDashboardCookie(request, env);
+  }
+
+  if (!cookieAuthed) {
+    const authFailure = await authorizeBearer(request, env);
+    if (authFailure) {
+      // Preserve fail-closed 503 (unconfigured) and 429 (KV rate-limited);
+      // return WAF-safe HTTP 200 { ok: false, authError: true } on invalid/missing token.
+      if (authFailure.status === 503 || authFailure.status === 429) {
+        return authFailure;
+      }
+      return Response.json(
+        {
+          ok: false,
+          authError: true,
+          error: "Unauthorized: valid session or MCP_BEARER_TOKEN required."
+        },
+        { status: 200 }
+      );
+    }
   }
 
   const contentLength = Number(request.headers.get("Content-Length") ?? "0");

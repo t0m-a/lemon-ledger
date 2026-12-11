@@ -5,8 +5,11 @@
 
 export {
   DASHBOARD_CSP,
+  LEDGER_SESSION_COOKIE_NAME,
   handleDashboardActionRequest,
+  handleDashboardLoginRequest,
+  handleDashboardLogoutRequest,
   handleDashboardUiRequest,
   handleFaviconRequest
 } from "./routes";
-export { FAVICON_SVG, renderDashboardHtml } from "./template";
+export { FAVICON_SVG, renderDashboardHtml, renderLoginGateHtml } from "./template";

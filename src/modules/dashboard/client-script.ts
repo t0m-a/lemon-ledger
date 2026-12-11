@@ -10,7 +10,6 @@ export const DASHBOARD_CLIENT_SCRIPT = `
 
   const VISIBLE_SURFACES_DEFAULT = 2;
   const VISIBLE_DATABASES_DEFAULT = 3;
-  const TOKEN_STORAGE_KEY = "lemon_ledger_bearer_token";
   const CONFLICTS_FILTER_KEY = "lemon_ledger_conflicts_filter";
   const HIDDEN_CLIENTS_KEY = "lemon_ledger_hidden_clients";
 
@@ -78,10 +77,6 @@ export const DASHBOARD_CLIENT_SCRIPT = `
     safeStorageSet(localStorage, HIDDEN_CLIENTS_KEY, JSON.stringify(Array.from(set)));
   }
 
-  function getToken() {
-    return safeStorageGet(sessionStorage, TOKEN_STORAGE_KEY, "").trim();
-  }
-
   function setStatus(message, kind) {
     const el = document.getElementById("global-status");
     if (!el) return;
@@ -144,18 +139,26 @@ export const DASHBOARD_CLIENT_SCRIPT = `
     }
   }
 
-  /* ── WAF-Safe POST /mcp?noc=<action> Helper ── */
+  /* ── WAF-Safe POST /mcp?noc=<action> Helper (HttpOnly Session Cookie) ── */
+  async function signOut() {
+    SNAPSHOT = null;
+    try {
+      await fetch("/mcp?noc=auth_logout", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        body: "{}"
+      });
+    } catch {}
+    window.location.replace("/dashboard");
+  }
+
   async function nocCall(action, payload) {
-    const token = getToken();
-    if (!token) {
-      setStatus("Enter your MCP Bearer Token to unlock the Cognitive Dashboard.", "error");
-      throw new Error("Missing Bearer token");
-    }
     const res = await fetch("/mcp?noc=" + encodeURIComponent(action), {
       method: "POST",
+      credentials: "same-origin",
       headers: {
         "Content-Type": "application/json",
-        "Authorization": "Bearer " + token,
         "X-Ledger-Client-Id": "dashboard-operator"
       },
       body: JSON.stringify(payload || {})
@@ -163,9 +166,9 @@ export const DASHBOARD_CLIENT_SCRIPT = `
     const data = await res.json().catch(function () {
       return { ok: false, error: "Invalid JSON response (" + res.status + ")" };
     });
-    if (data && data.authError) {
-      setStatus("Authentication failed: " + (data.error || "Invalid Bearer token"), "error");
-      throw new Error(data.error || "Unauthorized");
+    if (res.status === 401 || res.status === 403 || (data && data.authError)) {
+      await signOut();
+      throw new Error((data && data.error) || "Session expired");
     }
     if (!res.ok || (data && data.ok === false)) {
       const msg = (data && data.error) || "Action '" + action + "' failed (" + res.status + ")";
@@ -1044,40 +1047,14 @@ export const DASHBOARD_CLIENT_SCRIPT = `
     wireModalDialog();
     syncConflictsFilterSelect();
 
-    const savedToken = getToken();
-    const tokenInput = document.getElementById("bearer-token-input");
-    if (savedToken && tokenInput) {
-      tokenInput.value = savedToken;
-    }
-
     document.getElementById("btn-theme-toggle").addEventListener("click", toggleColorScheme);
 
-    document.getElementById("btn-unlock").addEventListener("click", function () {
-      const val = tokenInput.value.trim();
-      if (!val) {
-        setStatus("Please paste your MCP_BEARER_TOKEN.", "error");
-        return;
-      }
-      safeStorageSet(sessionStorage, TOKEN_STORAGE_KEY, val);
-      refreshDashboard();
-    });
-
-    if (tokenInput) {
-      tokenInput.addEventListener("keydown", function (ev) {
-        if (ev.key === "Enter") {
-          ev.preventDefault();
-          document.getElementById("btn-unlock").click();
-        }
+    const lockBtn = document.getElementById("btn-lock");
+    if (lockBtn) {
+      lockBtn.addEventListener("click", function () {
+        signOut();
       });
     }
-
-    document.getElementById("btn-lock").addEventListener("click", function () {
-      safeStorageRemove(sessionStorage, TOKEN_STORAGE_KEY);
-      tokenInput.value = "";
-      SNAPSHOT = null;
-      document.getElementById("dashboard-main").hidden = true;
-      setStatus("Session locked. Token cleared from sessionStorage.", "ok");
-    });
 
     document.getElementById("btn-refresh").addEventListener("click", refreshDashboard);
 
@@ -1316,9 +1293,7 @@ export const DASHBOARD_CLIENT_SCRIPT = `
       updateSelectionBadge();
     });
 
-    if (savedToken) {
-      refreshDashboard();
-    }
+    refreshDashboard();
   }
 
   if (document.readyState === "loading") {
